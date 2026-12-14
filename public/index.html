@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f7f8" />
+    <meta name="description" content="Upload a spreadsheet and get a clear, instant overview of your data." />
+    <title>Sheet Insight — Understand your data</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/assets/client.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Sheet Insight home"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></a>
+      <div class="privacy"><span class="privacy-dot"></span> Private analysis · Files are not stored</div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="sparkle">✳</span> YOUR DATA, MADE CLEAR</div>
+          <h1>Make sense of<br />your <span>spreadsheets.</span></h1>
+          <p>Drop in an Excel or CSV file. Get a clear snapshot of what’s inside, in seconds.</p>
+          <div class="format-list"><span><b>✓</b> Excel files</span><span><b>✓</b> CSV files</span><span><b>✓</b> No setup needed</span></div>
+        </div>
+        <div class="upload-card">
+          <div class="upload-card-heading"><div><span class="eyebrow">GET STARTED</span><h2>Upload your data</h2></div><span class="file-icon" aria-hidden="true">↥</span></div>
+          <form id="upload-form">
+            <label id="drop-zone" class="drop-zone" for="file-input">
+              <input id="file-input" name="file" type="file" accept=".csv,.xlsx,.xls" />
+              <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <strong id="file-name">Choose a file or drag it here</strong>
+              <span class="drop-hint">CSV, XLSX or XLS · Up to 20 MB</span>
+            </label>
+            <p id="status-message" class="status" role="status" aria-live="polite"></p>
+            <button id="analyze-button" class="button primary" type="submit">Analyze file <span aria-hidden="true">→</span></button>
+          </form>
+          <div class="secure-note"><span aria-hidden="true">⌑</span> Your file is analyzed privately and never saved.</div>
+        </div>
+      </section>
+      <section id="results" class="results hidden" aria-live="polite"></section>
+      <section class="how-it-works">
+        <div class="section-title"><div><span class="eyebrow">A BETTER FIRST LOOK</span><h2>From file to insight, simply.</h2></div><p>Skip the manual scanning. See the shape of your data at a glance.</p></div>
+        <div class="steps">
+          <article class="step"><span class="step-number">01</span><div class="step-icon">↥</div><h3>Bring your file</h3><p>Upload an Excel workbook or a CSV. Your data stays yours.</p></article>
+          <article class="step"><span class="step-number">02</span><div class="step-icon">⌕</div><h3>We take a look</h3><p>Columns, data types, missing values and patterns are identified automatically.</p></article>
+          <article class="step"><span class="step-number">03</span><div class="step-icon">↗</div><h3>See the whole picture</h3><p>Explore a quick preview, key statistics and the most common values.</p></article>
+        </div>
+      </section>
+      <footer><span class="brand small-brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></span><span>Clear data. Clear mind.</span></footer>
+    </main>
+  </body>
+</html>
