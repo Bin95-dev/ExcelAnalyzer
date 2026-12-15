@@ -46,6 +46,7 @@ interface Analysis {
   rowCount: number;
   columns: ColumnAnalysis[];
   preview: Array<Record<string, string | number | boolean | null>>;
+  publicPreviewColumns?: string[];
   domainAnalytics?: DomainAnalytics;
 }
 
@@ -84,6 +85,8 @@ const userTableBody = document.querySelector<HTMLElement>("#user-table-body")!;
 const heroDescription = document.querySelector<HTMLElement>("#hero-description")!;
 const formatList = document.querySelector<HTMLElement>("#format-list")!;
 const createShareButton = document.querySelector<HTMLButtonElement>("#create-share")!;
+const shareColumns = document.querySelector<HTMLFieldSetElement>("#share-columns")!;
+const shareColumnsOptions = document.querySelector<HTMLElement>("#share-columns-options")!;
 const copyShareButton = document.querySelector<HTMLButtonElement>("#copy-share")!;
 const revokeShareButton = document.querySelector<HTMLButtonElement>("#revoke-share")!;
 const shareUrlInput = document.querySelector<HTMLInputElement>("#share-url")!;
@@ -134,9 +137,26 @@ async function loadUsers(): Promise<void> {
   }
 }
 
+function renderShareColumnOptions(columns: string[], selectedColumns: string[]): void {
+  shareColumns.disabled = columns.length === 0;
+  shareColumnsOptions.innerHTML = columns.length
+    ? columns.map((column, index) => `
+        <label class="share-column-option" for="share-column-${index}">
+          <input id="share-column-${index}" type="checkbox" value="${escapeHtml(column)}"${selectedColumns.includes(column) ? " checked" : ""} />
+          <span title="${escapeHtml(column)}">${escapeHtml(column)}</span>
+        </label>`).join("")
+    : `<p class="muted small">Upload a spreadsheet to choose preview fields.</p>`;
+}
+
 async function loadShareLink(): Promise<void> {
   try {
-    const share = await apiJson<{ reportAvailable: boolean; url: string | null }>("/api/share");
+    const share = await apiJson<{
+      reportAvailable: boolean;
+      url: string | null;
+      columns: string[];
+      previewColumns: string[];
+    }>("/api/share");
+    renderShareColumnOptions(share.columns, share.previewColumns);
     createShareButton.disabled = !share.reportAvailable;
     createShareButton.textContent = share.url ? "Regenerate public link" : "Create public link";
     shareUrlInput.value = share.url ? new URL(share.url, window.location.origin).href : "";
@@ -144,9 +164,11 @@ async function loadShareLink(): Promise<void> {
     copyShareButton.classList.toggle("hidden", !share.url);
     revokeShareButton.classList.toggle("hidden", !share.url);
     shareStatus.textContent = share.url
-      ? "Anyone with this link can view the current report, including its preview."
+      ? share.previewColumns.length
+        ? `Public link active · ${share.previewColumns.length} preview field${share.previewColumns.length === 1 ? "" : "s"} shared.`
+        : "Public link active · charts and totals only; no row-preview fields are shared."
       : share.reportAvailable
-        ? "No public link is active."
+        ? "No public link is active. Select any safe preview fields before sharing."
         : "Upload a spreadsheet before creating a link.";
     shareStatus.className = "status";
   } catch (error) {
@@ -237,9 +259,17 @@ createShareButton.addEventListener("click", async () => {
   createShareButton.disabled = true;
   shareStatus.textContent = "";
   try {
-    await apiJson<{ url: string }>("/api/share", { method: "POST" });
+    const previewColumns = [...shareColumnsOptions.querySelectorAll<HTMLInputElement>("input[type=checkbox]:checked")]
+      .map((input) => input.value);
+    await apiJson<{ url: string }>("/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ previewColumns }),
+    });
     await loadShareLink();
-    shareStatus.textContent = "Public link created. Any previous link has been revoked.";
+    shareStatus.textContent = previewColumns.length
+      ? `Public link created with ${previewColumns.length} preview field${previewColumns.length === 1 ? "" : "s"}. Any previous link has been revoked.`
+      : "Public link created for charts and totals only. No row-preview fields are shared.";
     shareStatus.className = "status";
   } catch (error) {
     shareStatus.textContent = error instanceof Error ? error.message : "The public link could not be created.";
@@ -360,11 +390,16 @@ function renderResults(
   filters: GeographicFilters = {},
   scrollToReport = true,
 ): void {
-  const previewHtml = data.preview.length
-    ? `<div class="table-wrap"><table><thead><tr>${data.columns.map((column) => `<th>${escapeHtml(column.name)}</th>`).join("")}</tr></thead><tbody>${data.preview.map((row) =>
-        `<tr>${data.columns.map((column) => `<td title="${escapeHtml(displayValue(row[column.name]))}">${escapeHtml(displayValue(row[column.name]))}</td>`).join("")}</tr>`,
+  const previewColumns = isPublic
+    ? data.columns.filter((column) => data.publicPreviewColumns?.includes(column.name))
+    : data.columns;
+  const previewHtml = isPublic && previewColumns.length === 0
+    ? `<div class="empty-preview">No row-preview fields were selected for this public report.</div>`
+    : data.preview.length
+      ? `<div class="table-wrap"><table><thead><tr>${previewColumns.map((column) => `<th>${escapeHtml(column.name)}</th>`).join("")}</tr></thead><tbody>${data.preview.map((row) =>
+        `<tr>${previewColumns.map((column) => `<td title="${escapeHtml(displayValue(row[column.name]))}">${escapeHtml(displayValue(row[column.name]))}</td>`).join("")}</tr>`,
       ).join("")}</tbody></table></div>`
-    : `<div class="empty-preview">This sheet has headers but no data rows.</div>`;
+      : `<div class="empty-preview">This sheet has headers but no data rows.</div>`;
   const numericColumns = data.columns.filter((column) => column.numeric);
   const domain = data.domainAnalytics;
   const province = filters.province ?? "";
@@ -396,6 +431,14 @@ function renderResults(
   const hasLocationColumnStats = domainSummary.columnStats !== undefined;
   const useOverallColumnStats = !hasLocationColumnStats && !province && !municipality && !barangay;
   const selectedRecordCount = domain ? domainSummary.records : data.rowCount;
+  const selectedLocationParts = [
+    province ? `Province: ${province}` : "",
+    municipality ? `Municipality: ${municipality}` : "",
+    barangay ? `Barangay: ${barangay}` : "",
+  ].filter(Boolean);
+  const selectedLocationHtml = selectedLocationParts.length
+    ? selectedLocationParts.map((part) => `<span class="active-filter-chip">${escapeHtml(part)}</span>`).join("")
+    : `<span class="active-filter-chip all-locations-chip">All locations</span>`;
   const canShowColumnStats = hasLocationColumnStats || useOverallColumnStats;
   const filledCellCount = canShowColumnStats
     ? data.columns.reduce((sum, column) =>
@@ -510,7 +553,7 @@ function renderResults(
           ${canUpload ? '<button id="new-file" class="button secondary" type="button">Analyze another file</button>' : ""}
         </div>
         <div class="stat-grid bi-kpis">
-          <article class="stat-card"><span>Data rows</span><strong>${numberFormat.format(selectedRecordCount)}</strong><small>${province ? "matching location filter" : "excluding header"}</small></article>
+          <article class="stat-card"><span title="Rows in the selected province, municipality, or barangay. This is not a count of unique people.">Data rows</span><strong>${numberFormat.format(selectedRecordCount)}</strong><small>${selectedLocationParts.length ? "matching location filter" : "excluding header"}</small></article>
           <article class="stat-card"><span>Columns</span><strong>${numberFormat.format(data.columns.length)}</strong><small>fields detected</small></article>
           <article class="stat-card"><span>Missing cells</span><strong>${missingCellCount === null ? "—" : numberFormat.format(missingCellCount)}</strong><small>${missingCellCount === null ? "re-upload for filtered count" : "in selected location"}</small></article>
           <article class="stat-card"><span>Numeric fields</span><strong>${numberFormat.format(numericColumns.length)}</strong><small>with summary statistics</small></article>
@@ -523,25 +566,26 @@ function renderResults(
             <label>Barangay<select id="barangay-filter"${municipality && domain?.columns.barangay ? "" : " disabled"}>${makeOptions(barangayOptions, barangay, "barangays")}</select></label>
             <button id="clear-filters" class="button secondary" type="button"${province || municipality || barangay ? "" : " disabled"}>Clear filters</button>
           </div>
+          <div class="active-filter-summary" aria-live="polite"><span>Current scope</span><div>${selectedLocationHtml}</div></div>
           <p class="filter-note">Selections update matching rows, missing cells, numeric averages, agricultural statistics, monthly trends, crop counts, and crop-area totals.</p>
           ${domainNotice}
           <div class="detected-fields">${detectedColumns}</div>
         </section>
         <div class="stat-grid domain-kpis">
-          <article class="stat-card"><span>Farmers · Yes</span><strong>${numberFormat.format(domainSummary.farmersYes)}</strong><small>records declaring Yes</small></article>
-          <article class="stat-card"><span>Fisherfolk · Yes</span><strong>${numberFormat.format(domainSummary.fisherfolkYes)}</strong><small>records declaring Yes</small></article>
-          <article class="stat-card"><span>Farmworkers · Yes</span><strong>${numberFormat.format(domainSummary.farmworkersYes)}</strong><small>records declaring Yes</small></article>
-          <article class="stat-card"><span>Average farmer age</span><strong>${averageFarmerAge}</strong><small>among farmers declaring Yes</small></article>
-          <article class="stat-card"><span>Repeated RSBSA numbers</span><strong>${numberFormat.format(domainSummary.duplicateRsbsaNumbers)}</strong><small>unique numbers appearing more than once</small></article>
-          <article class="stat-card"><span>Extra duplicate rows</span><strong>${numberFormat.format(domainSummary.extraDuplicateRows)}</strong><small>occurrences beyond the first</small></article>
+          <article class="stat-card"><span title="Number of rows where farmer status is Yes; people are not deduplicated.">Farmers · Yes</span><strong>${numberFormat.format(domainSummary.farmersYes)}</strong><small>rows declaring Yes</small></article>
+          <article class="stat-card"><span title="Number of rows where fisherfolk status is Yes; people are not deduplicated.">Fisherfolk · Yes</span><strong>${numberFormat.format(domainSummary.fisherfolkYes)}</strong><small>rows declaring Yes</small></article>
+          <article class="stat-card"><span title="Number of rows where farmworker status is Yes; people are not deduplicated.">Farmworkers · Yes</span><strong>${numberFormat.format(domainSummary.farmworkersYes)}</strong><small>rows declaring Yes</small></article>
+          <article class="stat-card"><span title="Mean age among rows marked Farmer = Yes with a valid numeric age.">Average farmer age</span><strong>${averageFarmerAge}</strong><small>among farmer rows with Yes</small></article>
+          <article class="stat-card"><span title="Count of distinct RSBSA numbers that occur more than once in the selected location.">Repeated RSBSA numbers</span><strong>${numberFormat.format(domainSummary.duplicateRsbsaNumbers)}</strong><small>unique numbers appearing more than once</small></article>
+          <article class="stat-card"><span title="Extra rows beyond the first occurrence of each repeated RSBSA number.">Extra duplicate rows</span><strong>${numberFormat.format(domainSummary.extraDuplicateRows)}</strong><small>occurrences beyond the first</small></article>
         </div>
         <div id="report-visuals" class="bi-chart-grid">
           <section class="bi-chart-card"><div class="bi-card-heading"><span>NUMERIC ANALYSIS</span><h3>Average by field</h3></div><div class="completeness-chart">${numericHtml}</div></section>
           <section class="bi-chart-card"><div class="bi-card-heading"><span>REGISTRATION TREND</span><h3>Records created per month</h3></div><div class="trend-chart">${trendHtml}</div></section>
-          <section class="bi-chart-card"><div class="bi-card-heading"><span>CROP RECORDS</span><h3>Count by crop name</h3></div><div class="completeness-chart">${cropCountHtml}</div></section>
+          <section class="bi-chart-card"><div class="bi-card-heading"><span>CROP RECORDS</span><h3>Count by crop name</h3><p class="chart-description">Rows with a non-empty crop name</p></div><div class="completeness-chart">${cropCountHtml}</div></section>
           <section class="bi-chart-card"><div class="bi-card-heading"><span>CROP AREA · HECTARES</span><h3>Total area by crop</h3></div><div class="completeness-chart">${cropAreaHtml}</div></section>
         </div>
-        <section id="report-preview" class="bi-section"><div class="bi-card-heading"><span>DATA</span><h3>First ${numberFormat.format(data.preview.length)} rows</h3></div>${previewHtml}<p class="preview-note">${isPublic ? "This public link exposes only the displayed preview, not the original workbook." : "Only the first eight rows are included in this report."}</p></section>
+        <section id="report-preview" class="bi-section"><div class="bi-card-heading"><span>DATA</span><h3>${isPublic ? "Shared data preview" : `First ${numberFormat.format(data.preview.length)} rows`}</h3></div>${previewHtml}<p class="preview-note">${isPublic ? previewColumns.length ? "Only the selected fields are included in this public preview." : "The report owner chose not to share row-preview fields." : "Only the first eight rows are included in this report."}</p></section>
       </div>
     </div>`;
   target.classList.remove("hidden");

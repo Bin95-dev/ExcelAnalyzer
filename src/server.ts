@@ -24,6 +24,11 @@ interface StoredUser {
   createdAt: string;
 }
 
+interface StoredPublicShare {
+  token?: string;
+  previewColumns?: string[];
+}
+
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const projectDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -67,9 +72,13 @@ let users = loadUsers();
 let latestAnalysis: Analysis | null = fs.existsSync(latestAnalysisFile)
   ? JSON.parse(fs.readFileSync(latestAnalysisFile, "utf8")) as Analysis
   : null;
-let publicShareToken: string | null = fs.existsSync(publicShareFile)
-  ? (JSON.parse(fs.readFileSync(publicShareFile, "utf8")) as { token?: string }).token ?? null
+const storedPublicShare: StoredPublicShare | null = fs.existsSync(publicShareFile)
+  ? JSON.parse(fs.readFileSync(publicShareFile, "utf8")) as StoredPublicShare
   : null;
+let publicShareToken: string | null = storedPublicShare?.token ?? null;
+let publicPreviewColumns = Array.isArray(storedPublicShare?.previewColumns)
+  ? storedPublicShare.previewColumns.filter((column): column is string => typeof column === "string")
+  : [];
 
 if (users.length === 0) {
   const username = process.env.ADMIN_USERNAME?.trim() || "admin";
@@ -91,6 +100,13 @@ if (users.length === 0) {
 
 function saveUsers(): void {
   fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
+}
+
+function savePublicShare(): void {
+  fs.writeFileSync(publicShareFile, JSON.stringify({
+    token: publicShareToken,
+    previewColumns: publicPreviewColumns,
+  }), { mode: 0o600 });
 }
 
 function publicUser(user: StoredUser) {
@@ -154,25 +170,41 @@ app.get("/api/report", requireAuth, (_request, response) => {
 });
 
 app.get("/api/share", requireAdmin, (_request, response) => {
+  const availableColumns = new Set(latestAnalysis?.columns.map((column) => column.name) ?? []);
   response.json({
     reportAvailable: latestAnalysis !== null,
     url: publicShareToken ? `/share/${publicShareToken}` : null,
+    columns: [...availableColumns],
+    previewColumns: publicPreviewColumns.filter((column) => availableColumns.has(column)),
   });
 });
 
-app.post("/api/share", requireAdmin, (_request, response) => {
+app.post("/api/share", requireAdmin, (request, response) => {
   if (!latestAnalysis) {
     response.status(409).json({ error: "Upload a spreadsheet before creating a public link." });
     return;
   }
+  const requestedColumns: unknown = request.body?.previewColumns ?? [];
+  if (!Array.isArray(requestedColumns) || !requestedColumns.every((column) => typeof column === "string")) {
+    response.status(400).json({ error: "Choose valid columns for the public preview." });
+    return;
+  }
+  const selectedColumns = [...new Set(requestedColumns.filter((column): column is string => typeof column === "string"))];
+  const availableColumns = new Set(latestAnalysis.columns.map((column) => column.name));
+  if (selectedColumns.some((column) => !availableColumns.has(column))) {
+    response.status(400).json({ error: "A selected preview column is not in the current report." });
+    return;
+  }
   publicShareToken = crypto.randomBytes(32).toString("base64url");
-  fs.writeFileSync(publicShareFile, JSON.stringify({ token: publicShareToken }), { mode: 0o600 });
+  publicPreviewColumns = selectedColumns;
+  savePublicShare();
   response.status(201).json({ url: `/share/${publicShareToken}` });
 });
 
 app.delete("/api/share", requireAdmin, (_request, response) => {
   if (fs.existsSync(publicShareFile)) fs.unlinkSync(publicShareFile);
   publicShareToken = null;
+  publicPreviewColumns = [];
   response.json({ success: true });
 });
 
@@ -186,7 +218,17 @@ app.get("/api/public/report/:token", (request, response) => {
     return;
   }
   response.setHeader("Cache-Control", "no-store");
-  response.json({ analysis: latestAnalysis });
+  const availableColumns = new Set(latestAnalysis.columns.map((column) => column.name));
+  const previewColumns = publicPreviewColumns.filter((column) => availableColumns.has(column));
+  response.json({
+    analysis: {
+      ...latestAnalysis,
+      preview: latestAnalysis.preview.map((row) =>
+        Object.fromEntries(previewColumns.map((column) => [column, row[column] ?? null])),
+      ),
+      publicPreviewColumns: previewColumns,
+    },
+  });
 });
 
 app.post("/api/login", (request, response) => {
