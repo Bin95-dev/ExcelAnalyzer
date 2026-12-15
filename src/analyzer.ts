@@ -18,17 +18,216 @@ export interface ColumnAnalysis {
   topValues?: Array<{ value: string; count: number }>;
 }
 
+export interface GeographicSummary {
+  records: number;
+  farmersYes: number;
+  fisherfolkYes: number;
+  farmworkersYes: number;
+  farmerAgeSum: number;
+  farmerAgeCount: number;
+  duplicateRsbsaNumbers: number;
+  extraDuplicateRows: number;
+  monthlyTrend: Record<string, number>;
+}
+
+export interface GeographicLocation {
+  province: string;
+  municipalities: Array<{ municipality: string; barangays: string[] }>;
+}
+
+export interface DomainAnalytics {
+  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay", string | null>;
+  locations: GeographicLocation[];
+  summaries: Record<string, GeographicSummary>;
+}
+
 export interface Analysis {
   fileName: string;
   sheetName: string;
   rowCount: number;
   columns: ColumnAnalysis[];
   preview: Array<Record<string, CellValue>>;
+  domainAnalytics: DomainAnalytics;
 }
 
-const MAX_ROWS = 100_000;
 const PREVIEW_SIZE = 8;
 const MAX_TOP_VALUES = 5;
+const DOMAIN_HEADERS = {
+  farmer: ["farmer", "isfarmer", "farmerstatus", "farmerindicator", "farmerflag", "farmeryes", "farmerdeclaration"],
+  fisherfolk: ["fisherfolk", "isfisherfolk", "fisherfolkstatus", "fisherfolkyes", "fisherfolkdeclaration", "fisher", "fisherman"],
+  farmworker: ["farmworker", "isfarmworker", "farmworkerstatus", "farmworkerindicator", "farmworkeryes", "farmworkerdeclaration"],
+  rsbsaNo: ["rsbsano", "rsbsanumber", "rsbsaregistrationnumber"],
+  age: ["age", "ageyears"],
+  dateCreated: ["datecreated", "createddate", "registrationdate"],
+  province: ["province", "provincename", "provice", "farmeraddressprv"],
+  municipality: ["municipality", "municipalityname", "citymunicipality", "municipal", "farmeraddressmun"],
+  barangay: ["barangay", "barangayname", "brgy", "farmeraddressbrgy", "farmeraddressbgy"],
+} as const;
+
+function normalizeHeader(value: unknown): string {
+  return displayValue(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function findHeaderIndex(headers: string[], aliases: readonly string[]): number {
+  return headers.findIndex((header) => aliases.includes(normalizeHeader(header)));
+}
+
+function textValue(value: unknown): string | null {
+  if (isMissing(value)) return null;
+  const text = displayValue(value).trim();
+  return text.length > 0 ? text : null;
+}
+
+function monthValue(value: unknown): string | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  if (typeof value === "number") {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (date && date.y > 0 && date.m >= 1 && date.m <= 12) {
+      return `${date.y}-${String(date.m).padStart(2, "0")}`;
+    }
+  }
+  const text = textValue(value);
+  if (!text) return null;
+  const yearMonth = text.match(/^(\d{4})[-/](\d{1,2})/);
+  if (yearMonth) {
+    const month = Number(yearMonth[2]);
+    return month >= 1 && month <= 12 ? `${yearMonth[1]}-${String(month).padStart(2, "0")}` : null;
+  }
+  const parsed = new Date(text);
+  return Number.isFinite(parsed.getTime())
+    ? `${parsed.getUTCFullYear()}-${String(parsed.getUTCMonth() + 1).padStart(2, "0")}`
+    : null;
+}
+
+function emptyGeographicSummary(): GeographicSummary {
+  return {
+    records: 0,
+    farmersYes: 0,
+    fisherfolkYes: 0,
+    farmworkersYes: 0,
+    farmerAgeSum: 0,
+    farmerAgeCount: 0,
+    duplicateRsbsaNumbers: 0,
+    extraDuplicateRows: 0,
+    monthlyTrend: {},
+  };
+}
+
+function locationPathKeys(province: string | null, municipality: string | null, barangay: string | null): string[] {
+  const keys = ["[]"];
+  if (province) {
+    keys.push(JSON.stringify([province]));
+    if (municipality) {
+      keys.push(JSON.stringify([province, municipality]));
+      if (barangay) keys.push(JSON.stringify([province, municipality, barangay]));
+    }
+  }
+  return keys;
+}
+
+function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAnalytics {
+  const fields = Object.fromEntries(
+    Object.entries(DOMAIN_HEADERS).map(([field, aliases]) => [field, findHeaderIndex(headers, aliases)]),
+  ) as Record<keyof typeof DOMAIN_HEADERS, number>;
+  const columns = Object.fromEntries(
+    Object.entries(fields).map(([field, index]) => [field, index >= 0 ? headers[index] : null]),
+  ) as DomainAnalytics["columns"];
+  const summaries = new Map<string, GeographicSummary>();
+  const rsbsaOccurrences = new Map<string, {
+    location: { province: string | null; municipality: string | null; barangay: string | null };
+    groupCounts?: Map<string, number>;
+  }>();
+  const locations = new Map<string, Map<string, Set<string>>>();
+
+  for (const row of rows) {
+    const province = fields.province >= 0 ? textValue(row[fields.province]) : null;
+    const municipality = fields.municipality >= 0 ? textValue(row[fields.municipality]) : null;
+    const barangay = fields.barangay >= 0 ? textValue(row[fields.barangay]) : null;
+    const locationPaths = locationPathKeys(province, municipality, barangay);
+    if (province) {
+      if (municipality) {
+        const municipalities = locations.get(province) ?? new Map<string, Set<string>>();
+        const barangays = municipalities.get(municipality) ?? new Set<string>();
+        if (barangay) barangays.add(barangay);
+        municipalities.set(municipality, barangays);
+        locations.set(province, municipalities);
+      } else {
+        locations.set(province, locations.get(province) ?? new Map<string, Set<string>>());
+      }
+    }
+
+    const farmerYes = fields.farmer >= 0 && textValue(row[fields.farmer])?.toLowerCase() === "yes";
+    const fisherfolkYes = fields.fisherfolk >= 0 && textValue(row[fields.fisherfolk])?.toLowerCase() === "yes";
+    const farmworkerYes = fields.farmworker >= 0 && textValue(row[fields.farmworker])?.toLowerCase() === "yes";
+    const ageText = fields.age >= 0 ? textValue(row[fields.age]) : null;
+    const age = ageText === null ? Number.NaN : Number(ageText);
+    const validFarmerAge = farmerYes && Number.isFinite(age) && age >= 0;
+    const month = fields.dateCreated >= 0 ? monthValue(row[fields.dateCreated]) : null;
+    const rsbsaNo = fields.rsbsaNo >= 0 ? textValue(row[fields.rsbsaNo]) : null;
+
+    for (const locationPath of locationPaths) {
+      const summary = summaries.get(locationPath) ?? emptyGeographicSummary();
+      summary.records += 1;
+      if (farmerYes) summary.farmersYes += 1;
+      if (fisherfolkYes) summary.fisherfolkYes += 1;
+      if (farmworkerYes) summary.farmworkersYes += 1;
+      if (validFarmerAge) {
+        summary.farmerAgeSum += age;
+        summary.farmerAgeCount += 1;
+      }
+      if (month) summary.monthlyTrend[month] = (summary.monthlyTrend[month] ?? 0) + 1;
+      summaries.set(locationPath, summary);
+    }
+
+    if (rsbsaNo) {
+      const occurrence = rsbsaOccurrences.get(rsbsaNo);
+      if (!occurrence) {
+        rsbsaOccurrences.set(rsbsaNo, { location: { province, municipality, barangay } });
+      } else {
+        occurrence.groupCounts ??= new Map(
+          locationPathKeys(
+            occurrence.location.province,
+            occurrence.location.municipality,
+            occurrence.location.barangay,
+          ).map((key) => [key, 1]),
+        );
+        for (const key of locationPaths) {
+          occurrence.groupCounts.set(key, (occurrence.groupCounts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  for (const occurrence of rsbsaOccurrences.values()) {
+    if (!occurrence.groupCounts) continue;
+    for (const [locationPath, count] of occurrence.groupCounts) {
+      const summary = summaries.get(locationPath);
+      if (!summary) continue;
+      if (count > 1) {
+        summary.duplicateRsbsaNumbers += 1;
+        summary.extraDuplicateRows += count - 1;
+      }
+    }
+  }
+
+  return {
+    columns,
+    locations: [...locations.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([province, municipalities]) => ({
+        province,
+        municipalities: [...municipalities.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([municipality, barangays]) => ({
+            municipality,
+            barangays: [...barangays].sort((a, b) => a.localeCompare(b)),
+          })),
+      })),
+    summaries: Object.fromEntries(summaries),
+  };
+}
 
 function isMissing(value: unknown): boolean {
   return value === null || value === undefined || (typeof value === "string" && value.trim() === "");
@@ -84,9 +283,6 @@ export function analyzeWorkbook(buffer: Buffer, fileName: string, requestedSheet
     range: 0,
   });
   if (matrix.length === 0) throw new Error("The selected worksheet is empty.");
-  if (matrix.length > MAX_ROWS + 1) {
-    throw new Error(`This worksheet has more than ${MAX_ROWS.toLocaleString()} data rows. Please upload a smaller file.`);
-  }
 
   const width = matrix.reduce((maximum, row) => Math.max(maximum, row.length), 0);
   const headers = uniqueHeaders(Array.from({ length: width }, (_, index) => matrix[0]?.[index]));
@@ -112,10 +308,18 @@ export function analyzeWorkbook(buffer: Buffer, fileName: string, requestedSheet
 
     if (kind === "number") {
       const numbers = present as number[];
+      let min = Infinity;
+      let max = -Infinity;
+      let sum = 0;
+      for (const value of numbers) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+        sum += value;
+      }
       result.numeric = {
-        min: Math.min(...numbers),
-        max: Math.max(...numbers),
-        mean: numbers.reduce((sum, value) => sum + value, 0) / numbers.length,
+        min,
+        max,
+        mean: sum / numbers.length,
         median: median(numbers),
       };
     } else if (kind === "text" || kind === "boolean") {
@@ -136,6 +340,7 @@ export function analyzeWorkbook(buffer: Buffer, fileName: string, requestedSheet
   const preview = rows.slice(0, PREVIEW_SIZE).map((row) =>
     Object.fromEntries(headers.map((header, index) => [header, row[index] ?? null])),
   );
+  const domainAnalytics = buildDomainAnalytics(rows, headers);
 
-  return { fileName, sheetName, rowCount: rows.length, columns, preview };
+  return { fileName, sheetName, rowCount: rows.length, columns, preview, domainAnalytics };
 }

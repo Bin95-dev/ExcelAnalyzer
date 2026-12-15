@@ -15,15 +15,32 @@
   <body>
     <header class="topbar">
       <a class="brand" href="/" aria-label="Sheet Insight home"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></a>
-      <div class="privacy"><span class="privacy-dot"></span> Private analysis · Files are not stored</div>
+      <div class="account-actions">
+        <div id="privacy-label" class="privacy"><span class="privacy-dot"></span> Private analysis · Original files are not stored</div>
+        <span id="user-label" class="user-label hidden"></span>
+        <button id="logout-button" class="button logout-button hidden" type="button">Log out</button>
+      </div>
     </header>
-    <main>
-      <section class="hero">
+    <section id="login-panel" class="login-panel" aria-label="Sign in">
+      <div class="login-card">
+        <span class="eyebrow">WELCOME TO SHEET INSIGHT</span>
+        <h2>Sign in to your dashboard</h2>
+        <form id="login-form">
+          <label>Username<input id="login-username" name="username" type="text" autocomplete="username" required /></label>
+          <label>Password<input id="login-password" name="password" type="password" autocomplete="current-password" required /></label>
+          <p id="login-status" class="status" role="status" aria-live="polite"></p>
+          <button class="button primary" type="submit">Sign in</button>
+        </form>
+      </div>
+    </section>
+    <main id="app-main">
+      <section id="dashboard" class="dashboard hidden">
+        <section class="hero">
         <div class="hero-copy">
           <div class="eyebrow"><span class="sparkle">✳</span> YOUR DATA, MADE CLEAR</div>
           <h1>Make sense of<br />your <span>spreadsheets.</span></h1>
-          <p>Drop in an Excel or CSV file. Get a clear snapshot of what’s inside, in seconds.</p>
-          <div class="format-list"><span><b>✓</b> Excel files</span><span><b>✓</b> CSV files</span><span><b>✓</b> No setup needed</span></div>
+          <p id="hero-description">Drop in an Excel or CSV file. Get a clear snapshot of what’s inside, in seconds.</p>
+          <div id="format-list" class="format-list"><span><b>✓</b> Excel files</span><span><b>✓</b> CSV files</span><span><b>✓</b> No setup needed</span></div>
         </div>
         <div class="upload-card">
           <div class="upload-card-heading"><div><span class="eyebrow">GET STARTED</span><h2>Upload your data</h2></div><span class="file-icon" aria-hidden="true">↥</span></div>
@@ -32,15 +49,39 @@
               <input id="file-input" name="file" type="file" accept=".csv,.xlsx,.xls" />
               <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <strong id="file-name">Choose a file or drag it here</strong>
-              <span class="drop-hint">CSV, XLSX or XLS · Up to 20 MB</span>
+              <span class="drop-hint">CSV, XLSX or XLS · No file size limit</span>
             </label>
             <p id="status-message" class="status" role="status" aria-live="polite"></p>
             <button id="analyze-button" class="button primary" type="submit">Analyze file <span aria-hidden="true">→</span></button>
           </form>
-          <div class="secure-note"><span aria-hidden="true">⌑</span> Your file is analyzed privately and never saved.</div>
+          <div class="secure-note"><span aria-hidden="true">⌑</span> Original file is not saved; report analytics are shared with signed-in viewers.</div>
         </div>
+        </section>
+        <section id="admin-panel" class="admin-panel hidden">
+          <div class="section-title">
+            <div><span class="eyebrow">ADMINISTRATION</span><h2>User management</h2></div>
+          </div>
+          <form id="user-form" class="user-form">
+            <label>Username<input id="new-user-name" name="username" type="text" minlength="2" maxlength="50" required /></label>
+            <label>Password<input id="new-user-password" name="password" type="password" minlength="8" required /></label>
+            <label>Role<select id="new-user-role" name="role"><option value="user">User</option><option value="admin">Admin</option></select></label>
+            <button class="button primary" type="submit">Add user</button>
+          </form>
+          <p id="user-status" class="status" role="status" aria-live="polite"></p>
+          <div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Created</th><th>Actions</th></tr></thead><tbody id="user-table-body"></tbody></table></div>
+          <section class="share-panel">
+            <div><span class="eyebrow">PUBLIC VIEW</span><h3>Share report</h3><p>Anyone with the link can see the charts, analytics, and first eight data rows.</p></div>
+            <div class="share-actions">
+              <button id="create-share" class="button primary" type="button">Create public link</button>
+              <button id="copy-share" class="button secondary hidden" type="button">Copy link</button>
+              <button id="revoke-share" class="button danger hidden" type="button">Revoke link</button>
+            </div>
+            <input id="share-url" class="share-url hidden" type="url" readonly aria-label="Public report link" />
+            <p id="share-status" class="status" role="status" aria-live="polite"></p>
+          </section>
+        </section>
+        <section id="results" class="results hidden" aria-live="polite"></section>
       </section>
-      <section id="results" class="results hidden" aria-live="polite"></section>
       <section class="how-it-works">
         <div class="section-title"><div><span class="eyebrow">A BETTER FIRST LOOK</span><h2>From file to insight, simply.</h2></div><p>Skip the manual scanning. See the shape of your data at a glance.</p></div>
         <div class="steps">
@@ -50,6 +91,10 @@
         </div>
       </section>
       <footer><span class="brand small-brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></span><span>Clear data. Clear mind.</span></footer>
+    </main>
+    <main id="public-main" class="public-main hidden">
+      <div class="public-report-heading"><span class="eyebrow">PUBLIC REPORT</span><p>Read-only dashboard · Shared by link</p></div>
+      <section id="public-results" class="results" aria-live="polite"></section>
     </main>
   </body>
 </html>
