@@ -1,18 +1,11 @@
 interface NumericSummary {
-  min: number;
-  max: number;
   mean: number;
-  median: number;
 }
 
 interface ColumnAnalysis {
   name: string;
-  kind: "number" | "date" | "boolean" | "text" | "empty";
   filled: number;
-  missing: number;
-  unique: number;
   numeric?: NumericSummary;
-  topValues?: Array<{ value: string; count: number }>;
 }
 
 interface GeographicSummary {
@@ -25,6 +18,15 @@ interface GeographicSummary {
   duplicateRsbsaNumbers: number;
   extraDuplicateRows: number;
   monthlyTrend: Record<string, number>;
+  cropCountByName?: Record<string, number>;
+  cropAreaByName?: Record<string, number>;
+  columnStats?: Record<string, ColumnLocationSummary>;
+}
+
+interface ColumnLocationSummary {
+  filled: number;
+  numericSum: number;
+  numericCount: number;
 }
 
 interface GeographicLocation {
@@ -33,7 +35,7 @@ interface GeographicLocation {
 }
 
 interface DomainAnalytics {
-  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay", string | null>;
+  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay" | "cropName" | "cropArea", string | null>;
   locations: GeographicLocation[];
   summaries: Record<string, GeographicSummary>;
 }
@@ -358,74 +360,12 @@ function renderResults(
   filters: GeographicFilters = {},
   scrollToReport = true,
 ): void {
-  const columnsHtml = data.columns.map((column) => {
-    const detail = column.numeric
-      ? `<div class="detail-grid">
-          <div><span>Average</span><strong>${numberFormat.format(column.numeric.mean)}</strong></div>
-          <div><span>Median</span><strong>${numberFormat.format(column.numeric.median)}</strong></div>
-          <div><span>Minimum</span><strong>${numberFormat.format(column.numeric.min)}</strong></div>
-          <div><span>Maximum</span><strong>${numberFormat.format(column.numeric.max)}</strong></div>
-        </div>`
-      : column.topValues?.length
-        ? `<div class="top-values">${column.topValues.map((item) =>
-            `<div class="top-value"><span title="${escapeHtml(item.value)}">${escapeHtml(item.value)}</span><strong>${numberFormat.format(item.count)}</strong></div>`,
-          ).join("")}</div>`
-        : `<p class="muted small">${column.kind === "date" ? "Date values detected" : column.kind === "empty" ? "No values found" : "Boolean values detected"}</p>`;
-    const missingPercent = data.rowCount ? (column.missing / data.rowCount) * 100 : 0;
-    return `<article class="column-card">
-      <div class="column-heading"><div><h3 title="${escapeHtml(column.name)}">${escapeHtml(column.name)}</h3><span class="type-badge ${column.kind}">${column.kind}</span></div><span class="unique">${numberFormat.format(column.unique)} unique</span></div>
-      ${detail}
-      <div class="missing-row"><span>Missing values</span><strong>${numberFormat.format(column.missing)} <small>(${numberFormat.format(missingPercent)}%)</small></strong></div>
-      <div class="progress-track"><span style="width:${Math.min(missingPercent, 100)}%"></span></div>
-    </article>`;
-  }).join("");
-
   const previewHtml = data.preview.length
     ? `<div class="table-wrap"><table><thead><tr>${data.columns.map((column) => `<th>${escapeHtml(column.name)}</th>`).join("")}</tr></thead><tbody>${data.preview.map((row) =>
         `<tr>${data.columns.map((column) => `<td title="${escapeHtml(displayValue(row[column.name]))}">${escapeHtml(displayValue(row[column.name]))}</td>`).join("")}</tr>`,
       ).join("")}</tbody></table></div>`
     : `<div class="empty-preview">This sheet has headers but no data rows.</div>`;
-  const completenessHtml = data.columns.map((column) => {
-    const filledPercent = data.rowCount ? (column.filled / data.rowCount) * 100 : 0;
-    return `<div class="chart-row">
-      <span class="chart-label" title="${escapeHtml(column.name)}">${escapeHtml(column.name)}</span>
-      <div class="chart-track" role="img" aria-label="${escapeHtml(column.name)}: ${numberFormat.format(filledPercent)} percent filled">
-        <span class="chart-filled" style="width:${Math.min(filledPercent, 100)}%"></span>
-      </div>
-      <strong>${numberFormat.format(filledPercent)}%</strong>
-    </div>`;
-  }).join("");
-
   const numericColumns = data.columns.filter((column) => column.numeric);
-  const maxAverage = Math.max(0, ...numericColumns.map((column) => Math.abs(column.numeric!.mean))) || 1;
-  const numericHtml = numericColumns.length
-    ? numericColumns.map((column) => {
-        const average = column.numeric!.mean;
-        const width = Math.abs(average) / maxAverage * 100;
-        return `<div class="chart-row">
-          <span class="chart-label" title="${escapeHtml(column.name)}">${escapeHtml(column.name)}</span>
-          <div class="chart-track" role="img" aria-label="${escapeHtml(column.name)} average ${numberFormat.format(average)}">
-            <span class="chart-filled numeric-bar${average < 0 ? " negative" : ""}" style="width:${width}%"></span>
-          </div>
-          <strong>${numberFormat.format(average)}</strong>
-        </div>`;
-      }).join("")
-    : `<p class="chart-empty">No numeric columns were detected.</p>`;
-  const categoryColumns = data.columns.filter((column) => column.topValues?.length);
-  const categoryHtml = categoryColumns.length
-    ? categoryColumns.map((column) => {
-        const values = column.topValues ?? [];
-        const maxCount = Math.max(1, ...values.map((item) => item.count));
-        return `<article class="category-chart">
-          <h3 title="${escapeHtml(column.name)}">${escapeHtml(column.name)}</h3>
-          ${values.map((item) => `<div class="category-row">
-            <span title="${escapeHtml(item.value)}">${escapeHtml(item.value)}</span>
-            <div class="chart-track"><span class="chart-filled" style="width:${item.count / maxCount * 100}%"></span></div>
-            <strong>${numberFormat.format(item.count)}</strong>
-          </div>`).join("")}
-        </article>`;
-      }).join("")
-    : `<p class="chart-empty">No categorical columns were detected.</p>`;
   const domain = data.domainAnalytics;
   const province = filters.province ?? "";
   const municipality = filters.municipality ?? "";
@@ -447,10 +387,45 @@ function renderResults(
     duplicateRsbsaNumbers: 0,
     extraDuplicateRows: 0,
     monthlyTrend: {},
+    cropCountByName: {},
+    cropAreaByName: {},
   };
   const domainSummary = domain?.summaries[JSON.stringify(locationPath)]
     ?? domain?.summaries["[]"]
     ?? defaultDomainSummary;
+  const hasLocationColumnStats = domainSummary.columnStats !== undefined;
+  const useOverallColumnStats = !hasLocationColumnStats && !province && !municipality && !barangay;
+  const selectedRecordCount = domain ? domainSummary.records : data.rowCount;
+  const canShowColumnStats = hasLocationColumnStats || useOverallColumnStats;
+  const filledCellCount = canShowColumnStats
+    ? data.columns.reduce((sum, column) =>
+        sum + (domainSummary.columnStats?.[column.name]?.filled ?? (useOverallColumnStats ? column.filled : 0)), 0)
+    : null;
+  const missingCellCount = filledCellCount === null
+    ? null
+    : Math.max(0, selectedRecordCount * data.columns.length - filledCellCount);
+  const numericAverages = numericColumns.flatMap((column) => {
+    const stats = domainSummary.columnStats?.[column.name];
+    const average = stats
+      ? stats.numericCount ? stats.numericSum / stats.numericCount : null
+      : useOverallColumnStats ? column.numeric!.mean : null;
+    return average === null ? [] : [{ column, average }];
+  });
+  const maxAverage = Math.max(0, ...numericAverages.map(({ average }) => Math.abs(average))) || 1;
+  const numericHtml = !canShowColumnStats
+    ? `<p class="chart-empty">Re-upload this saved report to enable location-filtered numeric averages.</p>`
+    : numericAverages.length
+      ? numericAverages.map(({ column, average }) => {
+          const width = Math.abs(average) / maxAverage * 100;
+          return `<div class="chart-row">
+            <span class="chart-label" title="${escapeHtml(column.name)}">${escapeHtml(column.name)}</span>
+            <div class="chart-track" role="img" aria-label="${escapeHtml(column.name)} average ${numberFormat.format(average)}">
+              <span class="chart-filled numeric-bar${average < 0 ? " negative" : ""}" style="width:${width}%"></span>
+            </div>
+            <strong>${numberFormat.format(average)}</strong>
+          </div>`;
+        }).join("")
+      : `<p class="chart-empty">No numeric values were found for the selected location.</p>`;
   const selectedProvince = domain?.locations.find((item) => item.province === province);
   const municipalityOptions = selectedProvince?.municipalities ?? [];
   const selectedMunicipality = municipalityOptions.find((item) => item.municipality === municipality);
@@ -470,6 +445,8 @@ function renderResults(
         province: "province",
         municipality: "municipality",
         barangay: "barangay",
+        cropName: "cropname",
+        cropArea: "crop_area",
       }).filter(([key]) => !domain.columns[key as keyof DomainAnalytics["columns"]])
         .map(([, label]) => label)
     : [];
@@ -490,6 +467,30 @@ function renderResults(
         <strong>${numberFormat.format(count)}</strong><span class="trend-bar" style="height:${Math.max(4, count / maxTrendCount * 110)}px"></span><small>${escapeHtml(month)}</small>
       </div>`).join("")
     : `<p class="chart-empty">No valid date_created values were detected.</p>`;
+  const cropCountEntries = Object.entries(domainSummary.cropCountByName ?? {})
+    .sort(([, countA], [, countB]) => countB - countA);
+  const maxCropCount = Math.max(1, ...cropCountEntries.map(([, count]) => count));
+  const cropCountHtml = cropCountEntries.length
+    ? cropCountEntries.map(([cropName, count]) => `<div class="chart-row">
+        <span class="chart-label" title="${escapeHtml(cropName)}">${escapeHtml(cropName)}</span>
+        <div class="chart-track" role="img" aria-label="${escapeHtml(cropName)} record count ${numberFormat.format(count)}">
+          <span class="chart-filled crop-count-bar" style="width:${count / maxCropCount * 100}%"></span>
+        </div>
+        <strong>${numberFormat.format(count)}</strong>
+      </div>`).join("")
+    : `<p class="chart-empty">No cropname values were detected for the selected location.</p>`;
+  const cropAreaEntries = Object.entries(domainSummary.cropAreaByName ?? {})
+    .sort(([, areaA], [, areaB]) => areaB - areaA);
+  const maxCropArea = Math.max(0, ...cropAreaEntries.map(([, area]) => Math.abs(area))) || 1;
+  const cropAreaHtml = cropAreaEntries.length
+    ? cropAreaEntries.map(([cropName, area]) => `<div class="chart-row">
+        <span class="chart-label" title="${escapeHtml(cropName)}">${escapeHtml(cropName)}</span>
+        <div class="chart-track" role="img" aria-label="${escapeHtml(cropName)} total area ${numberFormat.format(area)} hectares">
+          <span class="chart-filled crop-area-bar" style="width:${Math.abs(area) / maxCropArea * 100}%"></span>
+        </div>
+        <strong>${numberFormat.format(area)}</strong>
+      </div>`).join("")
+    : `<p class="chart-empty">No numeric crop_area values were detected for the selected location.</p>`;
   const averageFarmerAge = domainSummary.farmerAgeCount
     ? numberFormat.format(domainSummary.farmerAgeSum / domainSummary.farmerAgeCount)
     : "—";
@@ -501,7 +502,6 @@ function renderResults(
         <a href="#report-overview">Overview</a>
         <a href="#report-filters">Location filters</a>
         <a href="#report-visuals">Visuals</a>
-        <a href="#report-fields">Field details</a>
         <a href="#report-preview">Data preview</a>
       </nav>
       <div class="bi-report-canvas">
@@ -510,9 +510,9 @@ function renderResults(
           ${canUpload ? '<button id="new-file" class="button secondary" type="button">Analyze another file</button>' : ""}
         </div>
         <div class="stat-grid bi-kpis">
-          <article class="stat-card"><span>Data rows</span><strong>${numberFormat.format(data.rowCount)}</strong><small>excluding header</small></article>
+          <article class="stat-card"><span>Data rows</span><strong>${numberFormat.format(selectedRecordCount)}</strong><small>${province ? "matching location filter" : "excluding header"}</small></article>
           <article class="stat-card"><span>Columns</span><strong>${numberFormat.format(data.columns.length)}</strong><small>fields detected</small></article>
-          <article class="stat-card"><span>Missing cells</span><strong>${numberFormat.format(data.columns.reduce((sum, column) => sum + column.missing, 0))}</strong><small>across all columns</small></article>
+          <article class="stat-card"><span>Missing cells</span><strong>${missingCellCount === null ? "—" : numberFormat.format(missingCellCount)}</strong><small>${missingCellCount === null ? "re-upload for filtered count" : "in selected location"}</small></article>
           <article class="stat-card"><span>Numeric fields</span><strong>${numberFormat.format(numericColumns.length)}</strong><small>with summary statistics</small></article>
         </div>
         <section id="report-filters" class="bi-section filter-section">
@@ -523,7 +523,7 @@ function renderResults(
             <label>Barangay<select id="barangay-filter"${municipality && domain?.columns.barangay ? "" : " disabled"}>${makeOptions(barangayOptions, barangay, "barangays")}</select></label>
             <button id="clear-filters" class="button secondary" type="button"${province || municipality || barangay ? "" : " disabled"}>Clear filters</button>
           </div>
-          <p class="filter-note">Selections update farmer, fisherfolk, farmworker, age, duplicate RSBSA, and monthly trend statistics.</p>
+          <p class="filter-note">Selections update matching rows, missing cells, numeric averages, agricultural statistics, monthly trends, crop counts, and crop-area totals.</p>
           ${domainNotice}
           <div class="detected-fields">${detectedColumns}</div>
         </section>
@@ -536,12 +536,11 @@ function renderResults(
           <article class="stat-card"><span>Extra duplicate rows</span><strong>${numberFormat.format(domainSummary.extraDuplicateRows)}</strong><small>occurrences beyond the first</small></article>
         </div>
         <div id="report-visuals" class="bi-chart-grid">
-          <section class="bi-chart-card"><div class="bi-card-heading"><span>DATA QUALITY</span><h3>Completeness by column</h3></div><div class="completeness-chart">${completenessHtml || '<p class="chart-empty">No columns to chart.</p>'}</div></section>
           <section class="bi-chart-card"><div class="bi-card-heading"><span>NUMERIC ANALYSIS</span><h3>Average by field</h3></div><div class="completeness-chart">${numericHtml}</div></section>
-          <section class="bi-chart-card bi-category-card"><div class="bi-card-heading"><span>CATEGORY DISTRIBUTION</span><h3>Most common values</h3></div><div class="category-chart-grid">${categoryHtml}</div></section>
-          <section class="bi-chart-card bi-category-card"><div class="bi-card-heading"><span>REGISTRATION TREND</span><h3>Records by month created</h3></div><div class="trend-chart">${trendHtml}</div></section>
+          <section class="bi-chart-card"><div class="bi-card-heading"><span>REGISTRATION TREND</span><h3>Records created per month</h3></div><div class="trend-chart">${trendHtml}</div></section>
+          <section class="bi-chart-card"><div class="bi-card-heading"><span>CROP RECORDS</span><h3>Count by crop name</h3></div><div class="completeness-chart">${cropCountHtml}</div></section>
+          <section class="bi-chart-card"><div class="bi-card-heading"><span>CROP AREA · HECTARES</span><h3>Total area by crop</h3></div><div class="completeness-chart">${cropAreaHtml}</div></section>
         </div>
-        <section id="report-fields" class="bi-section"><div class="bi-card-heading"><span>PROFILE</span><h3>Column details</h3></div><div class="column-grid">${columnsHtml}</div></section>
         <section id="report-preview" class="bi-section"><div class="bi-card-heading"><span>DATA</span><h3>First ${numberFormat.format(data.preview.length)} rows</h3></div>${previewHtml}<p class="preview-note">${isPublic ? "This public link exposes only the displayed preview, not the original workbook." : "Only the first eight rows are included in this report."}</p></section>
       </div>
     </div>`;

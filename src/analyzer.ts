@@ -28,6 +28,15 @@ export interface GeographicSummary {
   duplicateRsbsaNumbers: number;
   extraDuplicateRows: number;
   monthlyTrend: Record<string, number>;
+  cropCountByName: Record<string, number>;
+  cropAreaByName: Record<string, number>;
+  columnStats: Record<string, ColumnLocationSummary>;
+}
+
+export interface ColumnLocationSummary {
+  filled: number;
+  numericSum: number;
+  numericCount: number;
 }
 
 export interface GeographicLocation {
@@ -36,7 +45,7 @@ export interface GeographicLocation {
 }
 
 export interface DomainAnalytics {
-  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay", string | null>;
+  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay" | "cropName" | "cropArea", string | null>;
   locations: GeographicLocation[];
   summaries: Record<string, GeographicSummary>;
 }
@@ -62,6 +71,8 @@ const DOMAIN_HEADERS = {
   province: ["province", "provincename", "provice", "farmeraddressprv"],
   municipality: ["municipality", "municipalityname", "citymunicipality", "municipal", "farmeraddressmun"],
   barangay: ["barangay", "barangayname", "brgy", "farmeraddressbrgy", "farmeraddressbgy"],
+  cropName: ["cropname", "crop"],
+  cropArea: ["croparea"],
 } as const;
 
 function normalizeHeader(value: unknown): string {
@@ -112,6 +123,9 @@ function emptyGeographicSummary(): GeographicSummary {
     duplicateRsbsaNumbers: 0,
     extraDuplicateRows: 0,
     monthlyTrend: {},
+    cropCountByName: {},
+    cropAreaByName: {},
+    columnStats: {},
   };
 }
 
@@ -166,6 +180,9 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     const validFarmerAge = farmerYes && Number.isFinite(age) && age >= 0;
     const month = fields.dateCreated >= 0 ? monthValue(row[fields.dateCreated]) : null;
     const rsbsaNo = fields.rsbsaNo >= 0 ? textValue(row[fields.rsbsaNo]) : null;
+    const cropName = fields.cropName >= 0 ? textValue(row[fields.cropName]) : null;
+    const cropAreaText = fields.cropArea >= 0 ? textValue(row[fields.cropArea]) : null;
+    const cropArea = cropAreaText === null ? Number.NaN : Number(cropAreaText.replace(/,/g, ""));
 
     for (const locationPath of locationPaths) {
       const summary = summaries.get(locationPath) ?? emptyGeographicSummary();
@@ -178,6 +195,24 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
         summary.farmerAgeCount += 1;
       }
       if (month) summary.monthlyTrend[month] = (summary.monthlyTrend[month] ?? 0) + 1;
+      if (cropName) {
+        summary.cropCountByName[cropName] = (summary.cropCountByName[cropName] ?? 0) + 1;
+        if (Number.isFinite(cropArea)) {
+          summary.cropAreaByName[cropName] = (summary.cropAreaByName[cropName] ?? 0) + cropArea;
+        }
+      }
+      for (let columnIndex = 0; columnIndex < headers.length; columnIndex += 1) {
+        const value = row[columnIndex];
+        if (isMissing(value)) continue;
+        const columnName = headers[columnIndex];
+        if (!columnName) continue;
+        const stats = summary.columnStats[columnName] ??= { filled: 0, numericSum: 0, numericCount: 0 };
+        stats.filled += 1;
+        if (typeof value === "number" && Number.isFinite(value)) {
+          stats.numericSum += value;
+          stats.numericCount += 1;
+        }
+      }
       summaries.set(locationPath, summary);
     }
 
