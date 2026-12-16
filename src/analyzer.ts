@@ -18,18 +18,40 @@ export interface ColumnAnalysis {
   topValues?: Array<{ value: string; count: number }>;
 }
 
+export interface FarmerRegistration {
+  rsbsaNo: string;
+  farmerName: string | null;
+  sex: string | null;
+  dateOfBirth: string | null;
+  age: number | null;
+  province: string | null;
+  municipality: string | null;
+  barangay: string | null;
+  crops: string[];
+}
+
+interface RegistrationAccumulator {
+  registration: FarmerRegistration;
+}
+
 export interface GeographicSummary {
   records: number;
   farmersYes: number;
   fisherfolkYes: number;
   farmworkersYes: number;
-  farmerAgeSum: number;
-  farmerAgeCount: number;
+  uniqueRsbsaRegistrations: number;
+  farmersWithValidBirthDates: number;
+  uniqueFarmerAgeSum: number;
+  uniqueFarmerAgeCount: number;
+  totalDeclaredCropRecords: number;
   duplicateRsbsaNumbers: number;
   extraDuplicateRows: number;
   monthlyTrend: Record<string, number>;
   cropCountByName: Record<string, number>;
   cropAreaByName: Record<string, number>;
+  agencyCountByName: Record<string, number>;
+  genderCountBySex: Record<string, number>;
+  farmerAgeByBand: Record<string, number>;
   columnStats: Record<string, ColumnLocationSummary>;
 }
 
@@ -45,9 +67,10 @@ export interface GeographicLocation {
 }
 
 export interface DomainAnalytics {
-  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "age" | "dateCreated" | "province" | "municipality" | "barangay" | "cropName" | "cropArea", string | null>;
+  columns: Record<"farmer" | "fisherfolk" | "farmworker" | "rsbsaNo" | "dateCreated" | "province" | "municipality" | "barangay" | "cropName" | "cropArea" | "agency" | "farmerName" | "firstName" | "middleName" | "lastName" | "nameSuffix" | "sex" | "dateOfBirth", string | null>;
   locations: GeographicLocation[];
   summaries: Record<string, GeographicSummary>;
+  registrations: FarmerRegistration[];
 }
 
 export interface Analysis {
@@ -66,13 +89,20 @@ const DOMAIN_HEADERS = {
   fisherfolk: ["fisherfolk", "isfisherfolk", "fisherfolkstatus", "fisherfolkyes", "fisherfolkdeclaration", "fisher", "fisherman"],
   farmworker: ["farmworker", "isfarmworker", "farmworkerstatus", "farmworkerindicator", "farmworkeryes", "farmworkerdeclaration"],
   rsbsaNo: ["rsbsano", "rsbsanumber", "rsbsaregistrationnumber"],
-  age: ["age", "ageyears"],
   dateCreated: ["datecreated", "createddate", "registrationdate"],
   province: ["province", "provincename", "provice", "farmeraddressprv"],
   municipality: ["municipality", "municipalityname", "citymunicipality", "municipal", "farmeraddressmun"],
   barangay: ["barangay", "barangayname", "brgy", "farmeraddressbrgy", "farmeraddressbgy"],
   cropName: ["cropname", "crop"],
   cropArea: ["croparea"],
+  agency: ["agency", "agencyname", "agencyoffice", "assistingagency", "implementingagency", "partneragency"],
+  farmerName: ["farmerfullname", "fullname", "farmername", "registrantname", "beneficiaryname", "applicantname", "name"],
+  firstName: ["firstname", "farmerfirstname", "farmerfname", "fname", "givenname"],
+  middleName: ["middlename", "farmermiddlename", "farmermname", "mname"],
+  lastName: ["lastname", "farmerlastname", "farmerlname", "lname", "surname", "familyname"],
+  nameSuffix: ["namesuffix", "farmernamesuffix", "suffix", "extensionname", "extname"],
+  sex: ["sex", "gender", "farmersex", "farmergender"],
+  dateOfBirth: ["dateofbirth", "dob", "birthday", "birthdate", "farmerdob", "farmerbirthdate", "farmerdateofbirth", "birthdateofregistrant"],
 } as const;
 
 function normalizeHeader(value: unknown): string {
@@ -112,19 +142,89 @@ function monthValue(value: unknown): string | null {
     : null;
 }
 
+function validDateParts(year: number, month: number, day: number): Date | null {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)
+    || year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? date
+    : null;
+}
+
+function birthDateValue(value: unknown): Date | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return validDateParts(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate());
+  }
+  if (typeof value === "number") {
+    const date = XLSX.SSF.parse_date_code(value);
+    return date ? validDateParts(date.y, date.m, date.d) : null;
+  }
+  const text = textValue(value);
+  if (!text) return null;
+  const isoDate = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/);
+  if (isoDate) return validDateParts(Number(isoDate[1]), Number(isoDate[2]), Number(isoDate[3]));
+  const monthDayYear = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (monthDayYear) {
+    return validDateParts(Number(monthDayYear[3]), Number(monthDayYear[1]), Number(monthDayYear[2]))
+      ?? validDateParts(Number(monthDayYear[3]), Number(monthDayYear[2]), Number(monthDayYear[1]));
+  }
+  const parsed = new Date(text);
+  return Number.isFinite(parsed.getTime())
+    ? validDateParts(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate())
+    : null;
+}
+
+function formatDate(value: Date): string {
+  return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, "0")}-${String(value.getUTCDate()).padStart(2, "0")}`;
+}
+
+function ageOnDate(birthDate: Date, asOfDate: Date): number | null {
+  let age = asOfDate.getUTCFullYear() - birthDate.getUTCFullYear();
+  if (asOfDate.getUTCMonth() < birthDate.getUTCMonth()
+    || (asOfDate.getUTCMonth() === birthDate.getUTCMonth() && asOfDate.getUTCDate() < birthDate.getUTCDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
+
+function genderCategory(sex: string | null): string {
+  const value = sex?.trim();
+  if (!value) return "Not specified";
+  const normalized = value.toLowerCase();
+  if (["f", "female", "woman", "women"].includes(normalized)) return "Female";
+  if (["m", "male", "man", "men"].includes(normalized)) return "Male";
+  return value;
+}
+
+function ageBand(age: number): string {
+  if (age < 18) return "Under 18";
+  if (age < 30) return "18-29";
+  if (age < 45) return "30-44";
+  if (age < 60) return "45-59";
+  return "60+";
+}
+
 function emptyGeographicSummary(): GeographicSummary {
   return {
     records: 0,
     farmersYes: 0,
     fisherfolkYes: 0,
     farmworkersYes: 0,
-    farmerAgeSum: 0,
-    farmerAgeCount: 0,
+    uniqueRsbsaRegistrations: 0,
+    farmersWithValidBirthDates: 0,
+    uniqueFarmerAgeSum: 0,
+    uniqueFarmerAgeCount: 0,
+    totalDeclaredCropRecords: 0,
     duplicateRsbsaNumbers: 0,
     extraDuplicateRows: 0,
     monthlyTrend: {},
     cropCountByName: {},
     cropAreaByName: {},
+    agencyCountByName: {},
+    genderCountBySex: {},
+    farmerAgeByBand: {},
     columnStats: {},
   };
 }
@@ -148,12 +248,18 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
   const columns = Object.fromEntries(
     Object.entries(fields).map(([field, index]) => [field, index >= 0 ? headers[index] : null]),
   ) as DomainAnalytics["columns"];
+  const componentNameHeaders = [fields.firstName, fields.middleName, fields.lastName, fields.nameSuffix]
+    .filter((index) => index >= 0)
+    .map((index) => headers[index]!);
+  columns.farmerName ??= componentNameHeaders.length ? componentNameHeaders.join(" + ") : null;
   const summaries = new Map<string, GeographicSummary>();
   const rsbsaOccurrences = new Map<string, {
     location: { province: string | null; municipality: string | null; barangay: string | null };
     groupCounts?: Map<string, number>;
   }>();
+  const registrations = new Map<string, RegistrationAccumulator>();
   const locations = new Map<string, Map<string, Set<string>>>();
+  const asOfDate = new Date();
 
   for (const row of rows) {
     const province = fields.province >= 0 ? textValue(row[fields.province]) : null;
@@ -175,14 +281,23 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     const farmerYes = fields.farmer >= 0 && textValue(row[fields.farmer])?.toLowerCase() === "yes";
     const fisherfolkYes = fields.fisherfolk >= 0 && textValue(row[fields.fisherfolk])?.toLowerCase() === "yes";
     const farmworkerYes = fields.farmworker >= 0 && textValue(row[fields.farmworker])?.toLowerCase() === "yes";
-    const ageText = fields.age >= 0 ? textValue(row[fields.age]) : null;
-    const age = ageText === null ? Number.NaN : Number(ageText);
-    const validFarmerAge = farmerYes && Number.isFinite(age) && age >= 0;
     const month = fields.dateCreated >= 0 ? monthValue(row[fields.dateCreated]) : null;
     const rsbsaNo = fields.rsbsaNo >= 0 ? textValue(row[fields.rsbsaNo]) : null;
     const cropName = fields.cropName >= 0 ? textValue(row[fields.cropName]) : null;
+    const agency = fields.agency >= 0 ? textValue(row[fields.agency]) : null;
     const cropAreaText = fields.cropArea >= 0 ? textValue(row[fields.cropArea]) : null;
     const cropArea = cropAreaText === null ? Number.NaN : Number(cropAreaText.replace(/,/g, ""));
+    const farmerName = (fields.farmerName >= 0 ? textValue(row[fields.farmerName]) : null)
+      ?? ([fields.firstName, fields.middleName, fields.lastName, fields.nameSuffix]
+        .map((index) => index >= 0 ? textValue(row[index]) : null)
+        .filter((part): part is string => part !== null)
+        .join(" ") || null);
+    const sex = fields.sex >= 0 ? textValue(row[fields.sex]) : null;
+    const rawBirthDate = fields.dateOfBirth >= 0 ? textValue(row[fields.dateOfBirth]) : null;
+    const parsedBirthDate = fields.dateOfBirth >= 0 ? birthDateValue(row[fields.dateOfBirth]) : null;
+    const derivedAge = parsedBirthDate ? ageOnDate(parsedBirthDate, asOfDate) : null;
+    const validBirthDate = derivedAge !== null && parsedBirthDate !== null;
+    const normalizedBirthDate = validBirthDate ? formatDate(parsedBirthDate) : rawBirthDate;
 
     for (const locationPath of locationPaths) {
       const summary = summaries.get(locationPath) ?? emptyGeographicSummary();
@@ -190,16 +305,16 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
       if (farmerYes) summary.farmersYes += 1;
       if (fisherfolkYes) summary.fisherfolkYes += 1;
       if (farmworkerYes) summary.farmworkersYes += 1;
-      if (validFarmerAge) {
-        summary.farmerAgeSum += age;
-        summary.farmerAgeCount += 1;
-      }
       if (month) summary.monthlyTrend[month] = (summary.monthlyTrend[month] ?? 0) + 1;
+      if (cropName) summary.totalDeclaredCropRecords += 1;
       if (cropName) {
         summary.cropCountByName[cropName] = (summary.cropCountByName[cropName] ?? 0) + 1;
         if (Number.isFinite(cropArea)) {
           summary.cropAreaByName[cropName] = (summary.cropAreaByName[cropName] ?? 0) + cropArea;
         }
+      }
+      if (agency) {
+        summary.agencyCountByName[agency] = (summary.agencyCountByName[agency] ?? 0) + 1;
       }
       for (let columnIndex = 0; columnIndex < headers.length; columnIndex += 1) {
         const value = row[columnIndex];
@@ -219,7 +334,9 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     if (rsbsaNo) {
       const occurrence = rsbsaOccurrences.get(rsbsaNo);
       if (!occurrence) {
-        rsbsaOccurrences.set(rsbsaNo, { location: { province, municipality, barangay } });
+        rsbsaOccurrences.set(rsbsaNo, {
+          location: { province, municipality, barangay },
+        });
       } else {
         occurrence.groupCounts ??= new Map(
           locationPathKeys(
@@ -231,6 +348,60 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
         for (const key of locationPaths) {
           occurrence.groupCounts.set(key, (occurrence.groupCounts.get(key) ?? 0) + 1);
         }
+      }
+
+      const accumulator = registrations.get(rsbsaNo);
+      if (!accumulator) {
+        const registration: FarmerRegistration = {
+          rsbsaNo,
+          farmerName,
+          sex,
+          dateOfBirth: normalizedBirthDate,
+          age: validBirthDate ? derivedAge : null,
+          province,
+          municipality,
+          barangay,
+          crops: [],
+        };
+        if (cropName) {
+          registration.crops.push(cropName);
+        }
+        registrations.set(rsbsaNo, { registration });
+      } else {
+        const { registration } = accumulator;
+        registration.farmerName ??= farmerName;
+        registration.sex ??= sex;
+        registration.province ??= province;
+        registration.municipality ??= municipality;
+        registration.barangay ??= barangay;
+        if (validBirthDate && registration.age === null) {
+          registration.dateOfBirth = normalizedBirthDate;
+          registration.age = derivedAge;
+        } else if (!registration.dateOfBirth && normalizedBirthDate) {
+          registration.dateOfBirth = normalizedBirthDate;
+        }
+        if (cropName) registration.crops.push(cropName);
+      }
+    }
+  }
+
+  for (const { registration } of registrations.values()) {
+    for (const locationPath of locationPathKeys(
+      registration.province,
+      registration.municipality,
+      registration.barangay,
+    )) {
+      const summary = summaries.get(locationPath);
+      if (!summary) continue;
+      summary.uniqueRsbsaRegistrations += 1;
+      const gender = genderCategory(registration.sex);
+      summary.genderCountBySex[gender] = (summary.genderCountBySex[gender] ?? 0) + 1;
+      if (registration.age !== null) {
+        summary.farmersWithValidBirthDates += 1;
+        summary.uniqueFarmerAgeSum += registration.age;
+        summary.uniqueFarmerAgeCount += 1;
+        const band = ageBand(registration.age);
+        summary.farmerAgeByBand[band] = (summary.farmerAgeByBand[band] ?? 0) + 1;
       }
     }
   }
@@ -261,6 +432,9 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
           })),
       })),
     summaries: Object.fromEntries(summaries),
+    registrations: [...registrations.values()]
+      .map(({ registration }) => registration)
+      .sort((a, b) => a.rsbsaNo.localeCompare(b.rsbsaNo)),
   };
 }
 

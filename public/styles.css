@@ -132,9 +132,6 @@ th { color: #768178; background: #fafbf9; font-size: 10px; font-weight: 600; }td
 .bi-report-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 20px; scroll-margin-top: 12px; }
 .bi-report-heading h2 { overflow: hidden; margin: 5px 0 3px; color: #202a36; font: 700 24px Manrope,sans-serif; letter-spacing: -.7px; text-overflow: ellipsis; white-space: nowrap; }
 .bi-report-heading .muted { margin: 0; font-size: 11px; }
-.bi-kpis { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin-bottom: 16px; }
-.bi-kpis .stat-card { min-width: 0; border-color: #e2e7ed; box-shadow: 0 1px 3px rgba(28,39,52,.035); }
-.bi-kpis .stat-card strong { color: #27394f; font-size: 25px; }
 .domain-kpis { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 12px 0 16px; }
 .domain-kpis .stat-card { min-width: 0; border-color: #e2e7ed; box-shadow: 0 1px 3px rgba(28,39,52,.035); }
 .domain-kpis .stat-card strong { color: #237b76; font-size: 23px; }
@@ -162,18 +159,58 @@ th { color: #768178; background: #fafbf9; font-size: 10px; font-weight: 600; }td
 .bi-card-heading > span { color: #8995a2; font-size: 9px; font-weight: 700; letter-spacing: 1.2px; }
 .bi-card-heading h3 { margin: 4px 0 0; color: #293747; font: 700 15px Manrope,sans-serif; }
 .chart-description { margin: 5px 0 0; color: #748178; font-size: 10px; }
+.demographics-chart-card, .agency-chart-card { grid-column: 1 / -1; }
+.demographics-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(280px, .9fr); gap: 26px; }
+.demographic-panel { min-width: 0; padding: 16px; border: 1px solid #e6ede8; border-radius: 12px; background: #fcfdfc; }
+.demographic-panel h4 { margin: 0 0 12px; color: #30453a; font-size: 13px; font-weight: 700; }
+.gender-chart-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .9fr); gap: 18px; }
+.demographic-chart-block { min-width: 0; }
+.demographic-chart-label { display: block; margin-bottom: 10px; color: #728078; font-size: 10px; font-weight: 600; }
+.demographic-bar-list { display: grid; gap: 12px; }
+.gender-pie-layout { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.gender-pie { display: block; width: 100%; max-width: 220px; height: auto; }
+.gender-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); width: 100%; gap: 8px 12px; margin: 0; padding: 0; list-style: none; }
+.gender-legend li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 5px; color: #46584d; font-size: 10px; }
+.gender-legend-swatch { width: 9px; height: 9px; border-radius: 2px; }
+.gender-legend-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gender-legend li strong { color: #334e3c; font-size: 10px; }
+.gender-legend li small { grid-column: 2 / -1; color: #728078; font-size: 9px; }
+.age-average-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid #e4ece6; border-radius: 9px; background: #f2f7f3; }
+.age-average-card span { color: #607064; font-size: 10px; font-weight: 600; }
+.age-average-card strong { grid-column: 2; grid-row: 1 / span 2; color: #236747; font-size: 26px; }
+.age-average-card small { color: #7a887f; font-size: 9px; }
+.demographic-note { margin: -7px 0 12px; color: #7a887f; font-size: 10px; }
+.chart-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #e8eee9; color: #718077; font-size: 10px; }
+.chart-pagination > div { display: flex; align-items: center; gap: 9px; }
+.chart-pagination .button { width: auto; min-height: 32px; padding: 0 11px; font-size: 10px; }
+.chart-pagination .button:disabled { opacity: .48; }
+.trend-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.trend-heading .bi-card-heading { min-width: 0; margin-bottom: 12px; }
+.trend-year-filter { display: grid; flex: 0 0 112px; gap: 5px; color: #607064; font-size: 10px; font-weight: 600; }
+.trend-year-filter select { width: 100%; min-height: 34px; padding: 0 8px; border: 1px solid #dfe7e1; border-radius: 6px; color: #344356; background: #fff; font: inherit; }
+.trend-year-filter select:focus { border-color: #70a185; outline: none; box-shadow: 0 0 0 3px rgba(67,132,91,.12); }
+.trend-year-filter select:disabled { color: #a7b0bb; background: #f5f7f9; }
 .bi-chart-card .completeness-chart { gap: 13px; padding: 0; border: 0; background: transparent; }
 .bi-chart-card .chart-track { background: #edf0f4; }
 .bi-chart-card .chart-filled { background: #2d85bb; }
-.bi-chart-card .numeric-bar.negative { background: #df8d56; }
 .bi-chart-card .chart-filled.crop-count-bar { background: #39a68c; }
 .bi-chart-card .chart-filled.crop-area-bar { background: #d3a34f; }
+.bi-chart-card .chart-filled.agency-count-bar { background: #5b8299; }
+.bi-chart-card .chart-filled.commodity-rice { background: #287b52; }
+.bi-chart-card .chart-filled.commodity-corn { background: #c49335; }
+.bi-chart-card .chart-filled.commodity-high-value-crops { background: #4a9b78; }
+.bi-chart-card .chart-filled.commodity-livestock { background: #64849a; }
+.bi-chart-card .chart-filled.commodity-poultry { background: #c47a50; }
+.agency-chart-card { grid-column: 1 / -1; }
 .chart-empty { margin: 0; padding: 12px 0; color: #85909c; font-size: 11px; }
-.trend-chart { display: flex; min-height: 155px; align-items: flex-end; gap: 8px; overflow-x: auto; padding: 5px 0 0; border-bottom: 1px solid #e8edf1; }
-.trend-column { display: flex; min-width: 42px; height: 150px; flex: 1 0 42px; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; }
-.trend-column strong { color: #657587; font-size: 9px; font-weight: 500; }
-.trend-bar { display: block; width: min(72%, 26px); max-height: 110px; flex: 0 0 auto; border-radius: 4px 4px 0 0; background: linear-gradient(180deg,#53b6a2,#288e87); }
-.trend-column small { color: #7d8996; font-size: 8px; white-space: nowrap; }
+.trend-chart { width: 100%; overflow-x: auto; padding: 2px 0 0; }
+.trend-svg { display: block; width: 100%; min-width: 480px; height: auto; font-family: inherit; }
+.trend-grid-tick line { stroke: #e7eee9; stroke-width: 1; }
+.trend-grid-tick text, .trend-x-label, .trend-axis-title { fill: #76857a; font-size: 11px; }
+.trend-area { fill: #e5f1e8; fill-opacity: .8; }
+.trend-line { fill: none; stroke: #277754; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.trend-point { fill: #fff; stroke: #277754; stroke-width: 2; }
+.trend-point:hover { fill: #277754; stroke-width: 3; }
 .bi-section { margin-top: 14px; scroll-margin-top: 12px; }
 .bi-section .table-wrap { margin-top: 10px; }
 .preview-note { margin: 8px 0 0; color: #89939d; font-size: 10px; }
@@ -186,8 +223,10 @@ th { color: #768178; background: #fafbf9; font-size: 10px; font-weight: 600; }td
   .bi-report-nav { flex-direction: row; align-items: center; overflow-x: auto; padding: 8px; }
   .bi-nav-heading { flex: 0 0 auto; padding: 8px; }.bi-report-nav a { flex: 0 0 auto; padding: 8px; }
   .bi-report-canvas { padding: 16px; }
-  .bi-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .domain-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .registration-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .demographics-grid { grid-template-columns: 1fr; gap: 22px; }
+  .gender-chart-grid { grid-template-columns: 1fr; }
   .filter-grid { grid-template-columns: 1fr 1fr; }
   .filter-grid .button { width: 100%; }
 }
@@ -199,6 +238,13 @@ th { color: #768178; background: #fafbf9; font-size: 10px; font-weight: 600; }td
   .public-main { padding: 8px 14px 24px; }.public-report-heading { align-items: flex-start; flex-direction: column; gap: 5px; }
   .bi-report-canvas { padding: 12px; }.bi-report-heading { align-items: flex-start; flex-direction: column; }.bi-report-heading h2 { max-width: 100%; }
   .bi-chart-grid { grid-template-columns: 1fr; }
+  .domain-kpis { grid-template-columns: 1fr; }
+  .gender-chart-grid { grid-template-columns: 1fr; }
+  .registration-tools { grid-template-columns: 1fr 1fr; }
+  .registration-search-label { grid-column: 1 / -1; }
+  .registration-tools .button { width: 100%; }
+  .registration-pagination { align-items: flex-start; flex-direction: column; }
+  .chart-pagination { align-items: flex-start; flex-direction: column; }
   .filter-grid { grid-template-columns: 1fr; }
   .chart-row { grid-template-columns: minmax(70px, 110px) minmax(50px, 1fr) 45px; gap: 7px; }
   h1 { font-size: 43px; letter-spacing: -2.5px; }.hero { padding-top: 42px; }.upload-card { padding: 20px; }
@@ -260,10 +306,45 @@ main { max-width: 1240px; }
   color: #fff;
   background: rgba(223,241,228,.11);
 }
+.public-report-layout .bi-report-nav a:not([href="#report-overview"]):not([href="#report-preview"]),
+.public-report-layout .filter-section,
+.public-report-layout .domain-kpis,
+.public-report-layout .registration-section,
+.public-report-layout #report-visuals { display: none; }
 .bi-report-canvas { padding: clamp(18px, 3vw, 32px); background: #f7f9f8; }
 .bi-report-heading { margin-bottom: 24px; }
 .bi-report-heading h2 { color: #21382b; font-size: clamp(20px, 2.2vw, 27px); }
-.bi-kpis, .domain-kpis { gap: 12px; }
+.domain-kpis { gap: 12px; }
+.registration-kpis { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 14px 0 18px; }
+.registration-kpis .stat-card { min-width: 0; min-height: 110px; border-color: #e1e9e3; box-shadow: 0 2px 8px rgba(35,58,43,.035); }
+.registration-kpis .stat-card strong { color: #236747; font-size: 23px; }
+.registration-kpis .stat-card small { line-height: 1.5; }
+.registration-tools { display: grid; grid-template-columns: minmax(220px,2fr) minmax(140px,1fr) minmax(140px,1fr) auto; align-items: end; gap: 10px; margin: 16px 0 10px; }
+.registration-tools label { display: grid; gap: 6px; color: #526459; font-size: 10px; font-weight: 600; }
+.registration-tools input, .registration-tools select {
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid #dce6df;
+  border-radius: 8px;
+  color: #263d30;
+  background: #fff;
+  font: inherit;
+}
+.registration-tools input:focus, .registration-tools select:focus { border-color: #70a185; outline: 0; box-shadow: 0 0 0 3px rgba(67,132,91,.12); }
+.registration-tools .button { width: auto; min-height: 40px; padding: 0 14px; white-space: nowrap; }
+.registration-help { margin: 0 0 10px; color: #728078; font-size: 10px; line-height: 1.6; }
+.registration-table-wrap { max-height: 560px; }
+.registration-table { min-width: 1120px; }
+.registration-table th { z-index: 1; }
+.registration-table td { max-width: 240px; white-space: normal; }
+.registration-table td:first-child { min-width: 145px; color: #284f38; font-weight: 600; overflow-wrap: anywhere; }
+.registration-table td:nth-child(9) { min-width: 180px; }
+.registration-empty-cell { padding: 30px; color: #77877c; text-align: center; }
+.registration-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; color: #718077; font-size: 10px; }
+.registration-pagination > div { display: flex; align-items: center; gap: 9px; }
+.registration-pagination .button { width: auto; min-height: 34px; padding: 0 11px; font-size: 10px; }
+.registration-pagination .button:disabled { opacity: .48; }
 .stat-card {
   min-height: 100px;
   align-content: center;
@@ -274,7 +355,7 @@ main { max-width: 1240px; }
 }
 .stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(35,58,43,.07); }
 .stat-card span { color: #738178; font-weight: 600; }
-.bi-kpis .stat-card strong, .domain-kpis .stat-card strong { color: #236747; }
+.domain-kpis .stat-card strong { color: #236747; }
 .filter-section {
   margin-bottom: 14px;
   background: #fff;
@@ -308,11 +389,9 @@ main { max-width: 1240px; }
 .bi-chart-card .chart-filled.crop-area-bar { background: linear-gradient(90deg, #e6bf72, #bc8732); }
 .chart-label { color: #46584d; font-size: 12px; }
 .chart-row strong { color: #334e3c; font-size: 11px; }
-.trend-chart { min-height: 175px; padding-top: 10px; border-color: #e4ebe6; }
-.trend-column { height: 165px; }
-.trend-column strong { color: #52675a; font-size: 10px; }
-.trend-bar { border-radius: 5px 5px 0 0; background: linear-gradient(180deg, #70b28a, #277754); }
-.trend-column small { color: #728078; font-size: 9px; }
+.trend-chart { padding-top: 0; }
+.trend-grid-tick line { stroke: #e4ebe6; }
+.trend-grid-tick text, .trend-x-label, .trend-axis-title { fill: #728078; }
 .bi-section .table-wrap { border-color: #e1e9e3; border-radius: 10px; }
 table { font-size: 12px; }
 th { position: sticky; top: 0; color: #52665a; background: #f5f8f6; }

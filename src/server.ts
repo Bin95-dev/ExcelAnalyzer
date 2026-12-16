@@ -6,11 +6,13 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import session from "express-session";
 import cookieParser from "cookie-parser";
+import { rateLimit } from "express-rate-limit";
 import { analyzeWorkbook, type Analysis } from "./analyzer.js";
 
 declare module "express-session" {
   interface SessionData {
     userId?: string;
+    userVersion?: number;
   }
 }
 
@@ -22,6 +24,7 @@ interface StoredUser {
   passwordHash: string;
   role: UserRole;
   createdAt: string;
+  sessionVersion?: number;
 }
 
 interface StoredPublicShare {
@@ -39,6 +42,16 @@ const publicShareFile = path.join(usersDirectory, "public-share.json");
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { files: 1 },
+});
+const loginRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  handler: (_request, response) => {
+    response.status(429).json({ error: "Too many login attempts. Please try again later." });
+  },
 });
 const publicDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
 const allowedExtensions = new Set([".csv", ".xlsx", ".xls"]);
@@ -90,6 +103,7 @@ if (users.length === 0) {
     passwordHash: hashPassword(password),
     role: "admin",
     createdAt: new Date().toISOString(),
+    sessionVersion: 0,
   }];
   fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
   if (!process.env.ADMIN_PASSWORD) {
@@ -114,7 +128,10 @@ function publicUser(user: StoredUser) {
 }
 
 function findSessionUser(request: express.Request): StoredUser | undefined {
-  return users.find((user) => user.id === request.session.userId);
+  const user = users.find((candidate) => candidate.id === request.session.userId);
+  return user && (request.session.userVersion ?? 0) === (user.sessionVersion ?? 0)
+    ? user
+    : undefined;
 }
 
 function requireAuth(request: express.Request, response: express.Response, next: express.NextFunction): void {
@@ -222,16 +239,22 @@ app.get("/api/public/report/:token", (request, response) => {
   const previewColumns = publicPreviewColumns.filter((column) => availableColumns.has(column));
   response.json({
     analysis: {
-      ...latestAnalysis,
-      preview: latestAnalysis.preview.map((row) =>
-        Object.fromEntries(previewColumns.map((column) => [column, row[column] ?? null])),
-      ),
+      fileName: "Shared report",
+      sheetName: "Shared data",
+      columns: latestAnalysis.columns
+        .filter((column) => previewColumns.includes(column.name))
+        .map(({ name }) => ({ name })),
+      preview: previewColumns.length
+        ? latestAnalysis.preview.map((row) =>
+            Object.fromEntries(previewColumns.map((column) => [column, row[column] ?? null])),
+          )
+        : [],
       publicPreviewColumns: previewColumns,
     },
   });
 });
 
-app.post("/api/login", (request, response) => {
+app.post("/api/login", loginRateLimit, (request, response) => {
   const username = typeof request.body?.username === "string" ? request.body.username.trim() : "";
   const password = typeof request.body?.password === "string" ? request.body.password : "";
   const user = users.find((candidate) => candidate.username.toLowerCase() === username.toLowerCase());
@@ -245,6 +268,7 @@ app.post("/api/login", (request, response) => {
       return;
     }
     request.session.userId = user.id;
+    request.session.userVersion = user.sessionVersion ?? 0;
     response.json({ user: publicUser(user) });
   });
 });
@@ -286,6 +310,7 @@ app.post("/api/users", requireAdmin, (request, response) => {
     passwordHash: hashPassword(password),
     role,
     createdAt: new Date().toISOString(),
+    sessionVersion: 0,
   };
   users.push(user);
   saveUsers();
@@ -311,13 +336,15 @@ app.patch("/api/users/:id", requireAdmin, (request, response) => {
     }
     user.username = username;
   }
-  if (request.body?.role === "admin" || request.body?.role === "user") {
+  let invalidateSessions = false;
+  if ((request.body?.role === "admin" || request.body?.role === "user") && request.body.role !== user.role) {
     if (request.body.role === "user" && user.role === "admin"
       && users.filter((candidate) => candidate.role === "admin").length === 1) {
       response.status(400).json({ error: "At least one administrator is required." });
       return;
     }
     user.role = request.body.role;
+    invalidateSessions = true;
   }
   if (typeof request.body?.password === "string" && request.body.password.length > 0) {
     if (request.body.password.length < 8) {
@@ -325,7 +352,9 @@ app.patch("/api/users/:id", requireAdmin, (request, response) => {
       return;
     }
     user.passwordHash = hashPassword(request.body.password);
+    invalidateSessions = true;
   }
+  if (invalidateSessions) user.sessionVersion = (user.sessionVersion ?? 0) + 1;
   saveUsers();
   response.json(publicUser(user));
 });

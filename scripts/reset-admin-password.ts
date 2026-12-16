@@ -9,6 +9,7 @@ interface StoredUser {
   passwordHash: string;
   role: "admin" | "user";
   createdAt: string;
+  sessionVersion?: number;
 }
 
 const projectDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,6 +31,7 @@ const password = crypto.randomBytes(18).toString("base64url");
 const salt = crypto.randomBytes(16).toString("hex");
 const hash = crypto.scryptSync(password, salt, 64).toString("hex");
 admin.passwordHash = `${salt}:${hash}`;
+admin.sessionVersion = (admin.sessionVersion ?? 0) + 1;
 
 const temporaryFile = `${usersFile}.${crypto.randomUUID()}.tmp`;
 fs.writeFileSync(temporaryFile, JSON.stringify(users, null, 2), { mode: 0o600 });
