@@ -45,11 +45,13 @@ interface DomainAnalytics {
   summaries: Record<string, GeographicSummary>;
   registrations?: FarmerRegistration[];
   registrationListShared?: boolean;
+  locationPreviews?: Record<string, Array<Record<string, string | number | boolean | null>>>;
 }
 
 interface Analysis {
   fileName: string;
   sheetName: string;
+  rowCount?: number;
   columns: ColumnAnalysis[];
   preview: Array<Record<string, string | number | boolean | null>>;
   publicPreviewColumns?: string[];
@@ -65,9 +67,55 @@ interface GeographicFilters {
 interface DashboardUser {
   id: string;
   username: string;
-  role: "admin" | "user";
+  firstName: string;
+  middleName: string;
+  lastName: string;
+  level: "regional" | "provincial" | "municipal" | null;
+  region: string;
+  province: string;
+  municipality: string;
+  barangay: string;
+  status: "active" | "inactive";
+  canManage?: boolean;
   createdAt: string;
 }
+
+interface UserManagementOptions {
+  region: string;
+  levels: Array<"regional" | "provincial" | "municipal">;
+  locations: GeographicLocation[];
+}
+
+interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorName: string;
+  actorUsername: string;
+  actorLevel: string;
+  actorScope: string;
+  action: string;
+  targetUsername: string;
+  details: string;
+}
+
+interface AuditLogResponse {
+  logs: AuditLogEntry[];
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  total: number;
+}
+
+type TrackedAuditAction =
+  | "registration_exported"
+  | "registration_copied"
+  | "registration_search_used"
+  | "registration_filter_changed"
+  | "registration_page_changed"
+  | "location_filter_changed"
+  | "chart_page_changed"
+  | "trend_year_filter_changed"
+  | "public_link_copied";
 
 type CommodityGroup = "Rice" | "Corn" | "High Value Crops" | "Livestock" | "Poultry";
 
@@ -111,8 +159,20 @@ const logoutButton = document.querySelector<HTMLButtonElement>("#logout-button")
 const userLabel = document.querySelector<HTMLElement>("#user-label")!;
 const adminPanel = document.querySelector<HTMLElement>("#admin-panel")!;
 const userForm = document.querySelector<HTMLFormElement>("#user-form")!;
-const userStatus = document.querySelector<HTMLElement>("#user-status")!;
+const userStatus = document.querySelector<HTMLElement>("#user-management-status")!;
 const userTableBody = document.querySelector<HTMLElement>("#user-table-body")!;
+const auditLogPanel = document.querySelector<HTMLElement>("#audit-log-panel")!;
+const auditLogSearchInput = document.querySelector<HTMLInputElement>("#audit-log-search")!;
+const auditLogTableBody = document.querySelector<HTMLElement>("#audit-log-table-body")!;
+const auditLogResultCount = document.querySelector<HTMLElement>("#audit-log-result-count")!;
+const auditLogPageLabel = document.querySelector<HTMLElement>("#audit-log-page-label")!;
+const auditLogStatus = document.querySelector<HTMLElement>("#audit-log-status")!;
+const auditLogPageSizeSelect = document.querySelector<HTMLSelectElement>("#audit-log-page-size")!;
+const auditLogExportButton = document.querySelector<HTMLButtonElement>("#export-audit-logs")!;
+const auditLogFirstButton = document.querySelector<HTMLButtonElement>("#audit-log-first")!;
+const auditLogPreviousButton = document.querySelector<HTMLButtonElement>("#audit-log-previous")!;
+const auditLogNextButton = document.querySelector<HTMLButtonElement>("#audit-log-next")!;
+const auditLogLastButton = document.querySelector<HTMLButtonElement>("#audit-log-last")!;
 const heroDescription = document.querySelector<HTMLElement>("#hero-description")!;
 const formatList = document.querySelector<HTMLElement>("#format-list")!;
 const createShareButton = document.querySelector<HTMLButtonElement>("#create-share")!;
@@ -126,6 +186,9 @@ const publicMain = document.querySelector<HTMLElement>("#public-main")!;
 const publicResults = document.querySelector<HTMLElement>("#public-results")!;
 const privacyLabel = document.querySelector<HTMLElement>("#privacy-label")!;
 let currentUser: DashboardUser | null = null;
+let userManagementOptions: UserManagementOptions | null = null;
+let editingUserId: string | null = null;
+let managedUsers: DashboardUser[] = [];
 const htmlEscapes: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -145,6 +208,13 @@ let registrationSearchValue = "";
 let registrationSexValue = "";
 let registrationCropValue = "";
 let registrationPage = 1;
+let registrationSearchAuditTimer = 0;
+let auditLogPage = 1;
+let auditLogPageSize = 50;
+let auditLogPageCount = 1;
+let auditLogSearchValue = "";
+let auditLogRequestId = 0;
+let auditLogSearchTimer = 0;
 let trendYearValue = "";
 let cropCountPage = 1;
 let cropAreaPage = 1;
@@ -213,23 +283,272 @@ async function apiJson<T>(url: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
+async function sendAuditEvent(action: TrackedAuditAction, count?: number): Promise<void> {
+  if (!currentUser) return;
+  await apiJson<{ success: boolean }>("/api/audit-events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...(count === undefined ? {} : { count }) }),
+  });
+}
+
+function trackAuditEvent(action: TrackedAuditAction): void {
+  if (!currentUser) return;
+  void sendAuditEvent(action).catch((error: unknown) => {
+    const status = results.querySelector<HTMLElement>("#registration-action-status");
+    if (!status) return;
+    status.textContent = error instanceof Error ? error.message : "The activity could not be recorded.";
+    status.className = "status error";
+  });
+}
+
 async function loadUsers(): Promise<void> {
   try {
     const users = await apiJson<DashboardUser[]>("/api/users");
-    userTableBody.innerHTML = users.map((user) => `
-      <tr>
+    managedUsers = users;
+    userTableBody.innerHTML = users.map((user) => {
+      const fullName = [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");
+      const actions = [
+        user.canManage || user.id === currentUser?.id
+          ? `<button class="user-table-action" data-edit-user="${escapeHtml(user.id)}" type="button">Edit</button>`
+          : "",
+        user.canManage
+          ? `<button class="user-table-action" data-delete-user="${escapeHtml(user.id)}" type="button">Delete</button>`
+          : "",
+      ].filter(Boolean).join(" ");
+      return `<tr>
+        <td>${escapeHtml(fullName || "Name not assigned")}</td>
         <td>${escapeHtml(user.username)}</td>
-        <td><select class="role-select" data-user-id="${escapeHtml(user.id)}" aria-label="Role for ${escapeHtml(user.username)}">
-          <option value="user"${user.role === "user" ? " selected" : ""}>User</option>
-          <option value="admin"${user.role === "admin" ? " selected" : ""}>Admin</option>
-        </select></td>
-        <td>${escapeHtml(new Date(user.createdAt).toLocaleDateString())}</td>
-        <td><button class="user-table-action" data-delete-user="${escapeHtml(user.id)}" type="button"${user.id === currentUser?.id ? " disabled" : ""}>Delete</button></td>
-      </tr>`).join("");
+        <td>${escapeHtml(user.level ? `${user.level[0]!.toUpperCase()}${user.level.slice(1)}` : "Unassigned")}</td>
+        <td>${escapeHtml(user.region || "—")}</td>
+        <td>${escapeHtml(user.province || "All provinces")}</td>
+        <td>${escapeHtml(user.municipality || "All municipalities")}</td>
+        <td>${escapeHtml(user.barangay || "All barangays")}</td>
+        <td><span class="account-status ${user.status}">${user.status === "active" ? "Active" : "Inactive"}</span></td>
+        <td>${actions || "—"}</td>
+      </tr>`;
+    }).join("");
   } catch (error) {
     userStatus.textContent = error instanceof Error ? error.message : "Users could not be loaded.";
     userStatus.className = "status error";
   }
+}
+
+async function loadAuditLogs(): Promise<void> {
+  if (currentUser?.level !== "regional") return;
+  const requestId = ++auditLogRequestId;
+  auditLogStatus.textContent = "";
+  auditLogStatus.className = "status";
+  try {
+    const query = new URLSearchParams({
+      page: String(auditLogPage),
+      pageSize: String(auditLogPageSize),
+      search: auditLogSearchValue,
+    });
+    const result = await apiJson<AuditLogResponse>(`/api/admin/logs?${query}`);
+    if (requestId !== auditLogRequestId) return;
+    auditLogPage = result.page;
+    auditLogPageSize = result.pageSize;
+    auditLogPageCount = result.pageCount;
+    auditLogTableBody.innerHTML = result.logs.length
+      ? result.logs.map((entry) => {
+          const date = new Date(entry.timestamp);
+          const formattedDate = Number.isNaN(date.getTime()) ? entry.timestamp : date.toLocaleString();
+          const action = entry.action.split("_").map((part) => userLevelLabel(part)).join(" ");
+          return `<tr>
+            <td>${escapeHtml(formattedDate)}</td>
+            <td>${escapeHtml(entry.actorName)} <span class="audit-log-username">(${escapeHtml(entry.actorUsername)})</span><br /><span class="audit-log-username">${escapeHtml(entry.actorLevel)}${entry.actorScope ? ` · ${escapeHtml(entry.actorScope)}` : ""}</span></td>
+            <td>${escapeHtml(action)}</td>
+            <td>${escapeHtml(entry.targetUsername || "—")}</td>
+            <td>${escapeHtml(entry.details || "—")}</td>
+          </tr>`;
+        }).join("")
+      : '<tr><td colspan="5" class="registration-empty-cell">No audit events match this search.</td></tr>';
+    const firstDisplayed = result.total ? ((result.page - 1) * result.pageSize) + 1 : 0;
+    const lastDisplayed = Math.min(result.page * result.pageSize, result.total);
+    auditLogResultCount.textContent =
+      `Showing ${numberFormat.format(firstDisplayed)}–${numberFormat.format(lastDisplayed)} of ${numberFormat.format(result.total)} audit events`;
+    auditLogPageLabel.textContent = `Page ${numberFormat.format(result.page)} of ${numberFormat.format(result.pageCount)}`;
+    auditLogFirstButton.disabled = result.page <= 1;
+    auditLogPreviousButton.disabled = result.page <= 1;
+    auditLogNextButton.disabled = result.page >= result.pageCount;
+    auditLogLastButton.disabled = result.page >= result.pageCount;
+    auditLogExportButton.disabled = result.total === 0;
+  } catch (error) {
+    if (requestId !== auditLogRequestId) return;
+    auditLogStatus.textContent = error instanceof Error ? error.message : "Audit logs could not be loaded.";
+    auditLogStatus.className = "status error";
+  }
+}
+
+auditLogSearchInput.addEventListener("input", () => {
+  auditLogSearchValue = auditLogSearchInput.value;
+  auditLogPage = 1;
+  window.clearTimeout(auditLogSearchTimer);
+  auditLogSearchTimer = window.setTimeout(() => { void loadAuditLogs(); }, 250);
+});
+auditLogPageSizeSelect.addEventListener("change", () => {
+  auditLogPageSize = Number(auditLogPageSizeSelect.value);
+  auditLogPage = 1;
+  void loadAuditLogs();
+});
+auditLogFirstButton.addEventListener("click", () => {
+  auditLogPage = 1;
+  void loadAuditLogs();
+});
+auditLogPreviousButton.addEventListener("click", () => {
+  auditLogPage = Math.max(1, auditLogPage - 1);
+  void loadAuditLogs();
+});
+auditLogNextButton.addEventListener("click", () => {
+  auditLogPage = Math.min(auditLogPageCount, auditLogPage + 1);
+  void loadAuditLogs();
+});
+auditLogLastButton.addEventListener("click", () => {
+  auditLogPage = auditLogPageCount;
+  void loadAuditLogs();
+});
+auditLogExportButton.addEventListener("click", async () => {
+  auditLogExportButton.disabled = true;
+  auditLogStatus.textContent = "";
+  auditLogStatus.className = "status";
+  try {
+    const query = new URLSearchParams({ search: auditLogSearchValue });
+    const response = await fetch(`/api/admin/logs/export?${query}`);
+    if (!response.ok) {
+      const errorText = await response.text();
+      let message = errorText || "The audit logs could not be exported.";
+      try {
+        const errorBody = JSON.parse(errorText) as { error?: string };
+        message = errorBody.error || message;
+      } catch {
+        message = errorText || "The audit logs could not be exported.";
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "audit-logs.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await loadAuditLogs();
+    auditLogStatus.textContent = "Filtered audit logs exported.";
+  } catch (error) {
+    auditLogStatus.textContent = error instanceof Error ? error.message : "The audit logs could not be exported.";
+    auditLogStatus.className = "status error";
+  } finally {
+    auditLogExportButton.disabled = false;
+  }
+});
+
+function userLevelLabel(level: string): string {
+  return level[0]!.toUpperCase() + level.slice(1);
+}
+
+function populateUserFormLevels(selectedLevel = ""): void {
+  const levelSelect = document.querySelector<HTMLSelectElement>("#user-level")!;
+  const levels = userManagementOptions?.levels ?? [];
+  const options = [...new Set([...levels, ...(selectedLevel ? [selectedLevel as UserManagementOptions["levels"][number]] : [])])];
+  levelSelect.innerHTML = `<option value="">Select level</option>${options.map((level) =>
+    `<option value="${level}"${level === selectedLevel ? " selected" : ""}>${userLevelLabel(level)}</option>`,
+  ).join("")}`;
+}
+
+function updateUserLocationFields(
+  selectedProvince = document.querySelector<HTMLSelectElement>("#user-province")?.value ?? "",
+  selectedMunicipality = document.querySelector<HTMLSelectElement>("#user-municipality")?.value ?? "",
+): void {
+  const level = document.querySelector<HTMLSelectElement>("#user-level")!.value;
+  const provinceSelect = document.querySelector<HTMLSelectElement>("#user-province")!;
+  const municipalitySelect = document.querySelector<HTMLSelectElement>("#user-municipality")!;
+  const barangaySelect = document.querySelector<HTMLSelectElement>("#user-barangay")!;
+  const locations = userManagementOptions?.locations ?? [];
+  const isRegional = level === "regional";
+  const provinces = locations.map((location) => location.province);
+  const province = !level || isRegional ? "" : provinces.includes(selectedProvince) ? selectedProvince : provinces[0] ?? "";
+  provinceSelect.innerHTML = `<option value="">${isRegional ? "All provinces" : "Select province"}</option>${provinces.map((name) =>
+    `<option value="${escapeHtml(name)}"${name === province ? " selected" : ""}>${escapeHtml(name)}</option>`,
+  ).join("")}`;
+  provinceSelect.disabled = !level || isRegional || provinces.length === 0;
+
+  const provinceLocation = locations.find((location) => location.province === province);
+  const municipalities = provinceLocation?.municipalities ?? [];
+  const municipality = level === "municipal" && municipalities.some((item) => item.municipality === selectedMunicipality)
+    ? selectedMunicipality
+    : level === "municipal" ? municipalities[0]?.municipality ?? "" : "";
+  const municipalityPlaceholder = level === "provincial" ? "All municipalities in province" : "Select municipality";
+  municipalitySelect.innerHTML = `<option value="">${municipalityPlaceholder}</option>${municipalities.map((item) =>
+    `<option value="${escapeHtml(item.municipality)}"${item.municipality === municipality ? " selected" : ""}>${escapeHtml(item.municipality)}</option>`,
+  ).join("")}`;
+  municipalitySelect.disabled = !level || isRegional || level === "provincial" || municipalities.length === 0;
+
+  const barangays = level === "regional"
+    ? locations.flatMap((location) => location.municipalities.flatMap((item) => item.barangays))
+    : level === "provincial"
+      ? municipalities.flatMap((item) => item.barangays)
+      : municipalities.find((item) => item.municipality === municipality)?.barangays ?? [];
+  barangaySelect.innerHTML = barangays.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+  barangaySelect.disabled = true;
+  barangaySelect.size = Math.min(Math.max(barangays.length, 2), 5);
+  provinceSelect.required = level === "provincial" || level === "municipal";
+  municipalitySelect.required = level === "municipal";
+}
+
+async function loadUserManagementOptions(): Promise<void> {
+  userManagementOptions = await apiJson<UserManagementOptions>("/api/users/options");
+  document.querySelector<HTMLSelectElement>("#user-region")!.innerHTML =
+    `<option value="${escapeHtml(userManagementOptions.region)}">${escapeHtml(userManagementOptions.region)}</option>`;
+  populateUserFormLevels();
+  updateUserLocationFields();
+}
+
+function resetUserForm(): void {
+  userForm.reset();
+  editingUserId = null;
+  document.querySelector<HTMLInputElement>("#user-password")!.required = true;
+  document.querySelector<HTMLInputElement>("#user-password")!.placeholder = "";
+  document.querySelector<HTMLSelectElement>("#user-level")!.disabled = false;
+  document.querySelector<HTMLSelectElement>("#user-status")!.disabled = false;
+  document.querySelector<HTMLButtonElement>("#cancel-user-edit")!.classList.add("hidden");
+  document.querySelector<HTMLButtonElement>("#submit-user")!.textContent = "Add user";
+  populateUserFormLevels();
+  updateUserLocationFields("", "");
+}
+
+function beginUserEdit(userId: string): void {
+  const user = managedUsers.find((candidate) => candidate.id === userId);
+  if (!user) return;
+  editingUserId = user.id;
+  document.querySelector<HTMLInputElement>("#user-first-name")!.value = user.firstName;
+  document.querySelector<HTMLInputElement>("#user-middle-name")!.value = user.middleName;
+  document.querySelector<HTMLInputElement>("#user-last-name")!.value = user.lastName;
+  document.querySelector<HTMLInputElement>("#user-username")!.value = user.username;
+  const passwordInput = document.querySelector<HTMLInputElement>("#user-password")!;
+  passwordInput.value = "";
+  passwordInput.required = false;
+  passwordInput.placeholder = "Leave blank to keep current password";
+  populateUserFormLevels(user.level ?? "");
+  const selfEdit = user.id === currentUser?.id;
+  const levelSelect = document.querySelector<HTMLSelectElement>("#user-level")!;
+  levelSelect.disabled = selfEdit;
+  levelSelect.value = user.level ?? "";
+  document.querySelector<HTMLSelectElement>("#user-region")!.value = user.region || userManagementOptions?.region || "";
+  document.querySelector<HTMLSelectElement>("#user-status")!.value = user.status === "active" ? "true" : "false";
+  document.querySelector<HTMLSelectElement>("#user-status")!.disabled = selfEdit;
+  updateUserLocationFields(user.province, user.municipality);
+  if (selfEdit) {
+    document.querySelector<HTMLSelectElement>("#user-province")!.disabled = true;
+    document.querySelector<HTMLSelectElement>("#user-municipality")!.disabled = true;
+  }
+  document.querySelector<HTMLButtonElement>("#cancel-user-edit")!.classList.remove("hidden");
+  document.querySelector<HTMLButtonElement>("#submit-user")!.textContent = "Save changes";
+  userStatus.textContent = `Editing ${[user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ") || user.username}.`;
+  userStatus.className = "status";
+  userForm.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function renderShareColumnOptions(columns: string[], selectedColumns: string[]): void {
@@ -272,14 +591,18 @@ async function loadShareLink(): Promise<void> {
   }
 }
 
-async function loadReport(canUpload: boolean): Promise<void> {
+async function loadReport(user: DashboardUser): Promise<void> {
   try {
     const { analysis } = await apiJson<{ analysis: Analysis | null }>("/api/report");
     if (analysis) {
-      renderResults(analysis, canUpload);
+      const filters: GeographicFilters = user.level === "provincial" || user.level === "municipal"
+        ? { province: user.province }
+        : {};
+      if (user.level === "municipal") filters.municipality = user.municipality;
+      renderResults(analysis, user.level === "regional", results, false, filters);
       return;
     }
-    results.innerHTML = `<div class="no-report"><h2>No shared report yet</h2><p class="muted">${canUpload
+    results.innerHTML = `<div class="no-report"><h2>No shared report yet</h2><p class="muted">${user.level === "regional"
       ? "Upload a spreadsheet to publish its analytics for signed-in viewers."
       : "An administrator has not uploaded a spreadsheet yet."}</p></div>`;
     results.classList.remove("hidden");
@@ -295,23 +618,30 @@ async function showDashboard(user: DashboardUser): Promise<void> {
   dashboard.classList.remove("hidden");
   logoutButton.classList.remove("hidden");
   userLabel.classList.remove("hidden");
-  userLabel.textContent = `${user.username} · ${user.role}`;
+  const fullName = [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");
+  userLabel.textContent = `${fullName || user.username} · ${userLevelLabel(user.level ?? "unassigned")}`;
 
   const uploadCard = document.querySelector<HTMLElement>(".upload-card");
-  if (user.role === "admin") {
+  const sharePanel = document.querySelector<HTMLElement>(".share-panel")!;
+  if (user.level === "regional") {
     uploadCard?.classList.remove("hidden");
-    adminPanel.classList.remove("hidden");
     heroDescription.textContent = "Upload an Excel or CSV file to refresh the shared report for your team.";
     formatList.innerHTML = "<span><b>✓</b> Excel files</span><span><b>✓</b> CSV files</span><span><b>✓</b> Shared analytics</span>";
-    await loadUsers();
     await loadShareLink();
   } else {
     uploadCard?.classList.add("hidden");
-    adminPanel.classList.add("hidden");
-    heroDescription.textContent = "Explore the latest shared spreadsheet report, chart, and data analytics.";
-    formatList.innerHTML = "<span><b>✓</b> Read-only access</span><span><b>✓</b> Shared graph</span><span><b>✓</b> Data preview</span>";
+    heroDescription.textContent = "Manage accounts and explore the latest report within your assigned location.";
+    formatList.innerHTML = "<span><b>✓</b> Location-scoped access</span><span><b>✓</b> Shared charts</span><span><b>✓</b> Account management</span>";
   }
-  await loadReport(user.role === "admin");
+  adminPanel.classList.remove("hidden");
+  sharePanel.classList.toggle("hidden", user.level !== "regional");
+  auditLogPanel.classList.toggle("hidden", user.level !== "regional");
+  await Promise.all([
+    loadUserManagementOptions(),
+    loadUsers(),
+    ...(user.level === "regional" ? [loadAuditLogs()] : []),
+  ]);
+  await loadReport(user);
 }
 
 async function showSignedOut(): Promise<void> {
@@ -362,6 +692,7 @@ createShareButton.addEventListener("click", async () => {
       body: JSON.stringify({ previewColumns }),
     });
     await loadShareLink();
+    await loadAuditLogs();
     shareStatus.textContent = previewColumns.length
       ? `Public link created with ${previewColumns.length} selected preview field${previewColumns.length === 1 ? "" : "s"}. No charts, aggregates, or unselected fields are shared; any previous link has been revoked.`
       : "Public link created without spreadsheet fields or aggregate data. Any previous link has been revoked.";
@@ -377,13 +708,20 @@ createShareButton.addEventListener("click", async () => {
 copyShareButton.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(shareUrlInput.value);
-    shareStatus.textContent = "Public link copied.";
-    shareStatus.className = "status";
   } catch {
     shareUrlInput.focus();
     shareUrlInput.select();
     shareStatus.textContent = "Select and copy the link above.";
     shareStatus.className = "status";
+    return;
+  }
+  try {
+    await sendAuditEvent("public_link_copied");
+    shareStatus.textContent = "Public link copied.";
+    shareStatus.className = "status";
+  } catch (error) {
+    shareStatus.textContent = `Link copied, but the activity could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`;
+    shareStatus.className = "status error";
   }
 });
 
@@ -393,6 +731,7 @@ revokeShareButton.addEventListener("click", async () => {
     await apiJson<{ success: boolean }>("/api/share", { method: "DELETE" });
     shareUrlInput.value = "";
     await loadShareLink();
+    await loadAuditLogs();
     shareStatus.textContent = "Public link revoked.";
     shareStatus.className = "status";
   } catch (error) {
@@ -405,46 +744,69 @@ revokeShareButton.addEventListener("click", async () => {
 
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const username = document.querySelector<HTMLInputElement>("#new-user-name")!.value.trim();
-  const password = document.querySelector<HTMLInputElement>("#new-user-password")!.value;
-  const role = document.querySelector<HTMLSelectElement>("#new-user-role")!.value as "admin" | "user";
+  const username = document.querySelector<HTMLInputElement>("#user-username")!.value.trim();
+  const password = document.querySelector<HTMLInputElement>("#user-password")!.value;
+  const level = document.querySelector<HTMLSelectElement>("#user-level")!.value;
+  const isActive = document.querySelector<HTMLSelectElement>("#user-status")!.value === "true";
+  const body = {
+    firstName: document.querySelector<HTMLInputElement>("#user-first-name")!.value.trim(),
+    middleName: document.querySelector<HTMLInputElement>("#user-middle-name")!.value.trim(),
+    lastName: document.querySelector<HTMLInputElement>("#user-last-name")!.value.trim(),
+    username,
+    password,
+    level,
+    region: document.querySelector<HTMLSelectElement>("#user-region")!.value,
+    province: level === "regional" ? "" : document.querySelector<HTMLSelectElement>("#user-province")!.value,
+    municipality: level === "municipal" ? document.querySelector<HTMLSelectElement>("#user-municipality")!.value : "",
+    isActive,
+  };
   userStatus.textContent = "";
   userStatus.className = "status";
   try {
-    await apiJson<DashboardUser>("/api/users", {
-      method: "POST",
+    const savedUser = await apiJson<DashboardUser>(
+      editingUserId ? `/api/users/${encodeURIComponent(editingUserId)}` : "/api/users",
+      {
+      method: editingUserId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password, role }),
+      body: JSON.stringify(body),
     });
-    userForm.reset();
-    userStatus.textContent = "User added.";
+    const wasEditing = Boolean(editingUserId);
+    if (savedUser.id === currentUser?.id) {
+      currentUser = savedUser;
+      const name = [savedUser.firstName, savedUser.middleName, savedUser.lastName].filter(Boolean).join(" ");
+      userLabel.textContent = `${name || savedUser.username} · ${userLevelLabel(savedUser.level ?? "unassigned")}`;
+    }
+    resetUserForm();
+    userStatus.textContent = wasEditing ? "User updated." : "User added.";
     userStatus.className = "status";
     await loadUsers();
+    await loadAuditLogs();
   } catch (error) {
     userStatus.textContent = error instanceof Error ? error.message : "User could not be added.";
     userStatus.className = "status error";
   }
 });
 
-userTableBody.addEventListener("change", async (event) => {
-  const select = event.target as HTMLSelectElement;
-  if (!select.classList.contains("role-select")) return;
-  try {
-    await apiJson<DashboardUser>(`/api/users/${encodeURIComponent(select.dataset.userId ?? "")}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: select.value }),
-    });
-    userStatus.textContent = "Role updated.";
-    userStatus.className = "status";
-  } catch (error) {
-    userStatus.textContent = error instanceof Error ? error.message : "Role could not be updated.";
-    userStatus.className = "status error";
-    await loadUsers();
-  }
+document.querySelector<HTMLSelectElement>("#user-level")!.addEventListener("change", () => {
+  updateUserLocationFields("", "");
 });
+document.querySelector<HTMLSelectElement>("#user-province")!.addEventListener("change", () => {
+  updateUserLocationFields(document.querySelector<HTMLSelectElement>("#user-province")!.value, "");
+});
+document.querySelector<HTMLSelectElement>("#user-municipality")!.addEventListener("change", () => {
+  updateUserLocationFields(
+    document.querySelector<HTMLSelectElement>("#user-province")!.value,
+    document.querySelector<HTMLSelectElement>("#user-municipality")!.value,
+  );
+});
+document.querySelector<HTMLButtonElement>("#cancel-user-edit")!.addEventListener("click", resetUserForm);
 
 userTableBody.addEventListener("click", async (event) => {
+  const editButton = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-edit-user]");
+  if (editButton) {
+    beginUserEdit(editButton.dataset.editUser ?? "");
+    return;
+  }
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-delete-user]");
   if (!button) return;
   if (!window.confirm("Delete this user?")) return;
@@ -455,6 +817,7 @@ userTableBody.addEventListener("click", async (event) => {
     userStatus.textContent = "User deleted.";
     userStatus.className = "status";
     await loadUsers();
+    await loadAuditLogs();
   } catch (error) {
     userStatus.textContent = error instanceof Error ? error.message : "User could not be deleted.";
     userStatus.className = "status error";
@@ -494,10 +857,16 @@ function renderResults(
       ? `<div class="table-wrap"><table><thead><tr>${previewColumns.map((column) => `<th>${escapeHtml(column.name)}</th>`).join("")}</tr></thead><tbody>${data.preview.map((row) =>
         `<tr>${previewColumns.map((column) => `<td title="${escapeHtml(displayValue(row[column.name]))}">${escapeHtml(displayValue(row[column.name]))}</td>`).join("")}</tr>`,
       ).join("")}</tbody></table></div>`
-      : `<div class="empty-preview">This sheet has headers but no data rows.</div>`;
+      : `<div class="empty-preview">${data.rowCount
+        ? "No location-scoped sample is available in this saved report. Re-analyze the spreadsheet to generate it."
+        : "This sheet has headers but no data rows."}</div>`;
   const domain = data.domainAnalytics;
-  const province = filters.province ?? "";
-  const municipality = filters.municipality ?? "";
+  const province = !isPublic && currentUser && currentUser.level !== "regional"
+    ? currentUser.province
+    : filters.province ?? "";
+  const municipality = !isPublic && currentUser?.level === "municipal"
+    ? currentUser.municipality
+    : filters.municipality ?? "";
   const barangay = filters.barangay ?? "";
   const locationPath = barangay
     ? [province, municipality, barangay]
@@ -536,6 +905,13 @@ function renderResults(
   const selectedLocationHtml = selectedLocationParts.length
     ? selectedLocationParts.map((part) => `<span class="active-filter-chip">${escapeHtml(part)}</span>`).join("")
     : `<span class="active-filter-chip all-locations-chip">All locations</span>`;
+  const hasClearableFilters = currentUser?.level === "regional"
+    ? Boolean(province || municipality || barangay)
+    : currentUser?.level === "provincial"
+      ? Boolean(municipality || barangay)
+      : currentUser?.level === "municipal"
+        ? Boolean(barangay)
+        : Boolean(province || municipality || barangay);
   const selectedProvince = domain?.locations.find((item) => item.province === province);
   const municipalityOptions = selectedProvince?.municipalities ?? [];
   const selectedMunicipality = municipalityOptions.find((item) => item.municipality === municipality);
@@ -788,7 +1164,7 @@ function renderResults(
           : "No registered farmers were found for the selected location.";
   const maxGenderCount = Math.max(1, ...genderEntries.map(([, count]) => count));
   const genderBarHtml = genderEntries.map(([gender, count], index) => {
-    const color = demographicColors[index % demographicColors.length]!;
+    const color = demographicColors[index % demographicColors.length]!; 
     return `<div class="chart-row">
       <span class="chart-label" title="${escapeHtml(gender)}">${escapeHtml(gender)}</span>
       <div class="chart-track" role="img" aria-label="${escapeHtml(gender)}: ${numberFormat.format(count)} registrations">
@@ -854,6 +1230,11 @@ function renderResults(
     ? numberFormat.format(domainSummary.totalDeclaredCropRecords)
     : "—";
   const farmerRegistrations = domain?.registrations ?? [];
+  const registrationScopeLabel = currentUser?.level === "municipal"
+    ? `${currentUser.province} · ${currentUser.municipality}`
+    : currentUser?.level === "provincial"
+      ? currentUser.province
+      : "all report locations";
   const registrationListAvailable = Boolean(
     domain?.registrationListShared !== false && domain?.columns.rsbsaNo && domain?.registrations,
   );
@@ -865,7 +1246,7 @@ function renderResults(
   if (!registrationSexes.includes(registrationSexValue)) registrationSexValue = "";
   if (!registrationCrops.includes(registrationCropValue)) registrationCropValue = "";
   const registrationListMessage = domain?.registrationListShared === false
-    ? "Individual farmer records are not included in public reports."
+    ? "This saved report predates location-scoped farmer lists. A Regional user must re-upload the spreadsheet to generate them."
     : !domain?.columns.rsbsaNo
       ? "The RSBSA_NO column was not detected, so registrations cannot be consolidated."
       : !domain.registrations
@@ -876,7 +1257,7 @@ function renderResults(
         <label class="registration-search-label">Search<input id="registration-search" type="search" value="${escapeHtml(registrationSearchValue)}" placeholder="RSBSA number, farmer, crop…" /></label>
         <label>Sex<select id="registration-sex-filter">${makeOptions(registrationSexes, registrationSexValue, "sexes")}</select></label>
         <label>Crop<select id="registration-crop-filter">${makeOptions(registrationCrops, registrationCropValue, "crops")}</select></label>
-        <button id="export-registrations" class="button secondary" type="button">Export CSV</button>
+        <button id="export-registrations" class="button secondary" type="button">Export all matching CSV</button>
       </div>
       <div class="table-wrap registration-table-wrap">
         <table class="registration-table">
@@ -905,10 +1286,10 @@ function renderResults(
         <section id="report-filters" class="bi-section filter-section">
           <div class="bi-card-heading"><span>INTERACTIVE FILTERS</span><h3>Location</h3></div>
           <div class="filter-grid">
-            <label>Province<select id="province-filter"${domain?.columns.province ? "" : " disabled"}>${makeOptions(domain?.locations.map((item) => item.province) ?? [], province, "provinces")}</select></label>
-            <label>Municipality<select id="municipality-filter"${province && domain?.columns.municipality ? "" : " disabled"}>${makeOptions(municipalityOptions.map((item) => item.municipality), municipality, "municipalities")}</select></label>
+            <label>Province<select id="province-filter"${domain?.columns.province && currentUser?.level === "regional" ? "" : " disabled"}>${makeOptions(domain?.locations.map((item) => item.province) ?? [], province, "provinces")}</select></label>
+            <label>Municipality<select id="municipality-filter"${province && domain?.columns.municipality && currentUser?.level !== "municipal" ? "" : " disabled"}>${makeOptions(municipalityOptions.map((item) => item.municipality), municipality, "municipalities")}</select></label>
             <label>Barangay<select id="barangay-filter"${municipality && domain?.columns.barangay ? "" : " disabled"}>${makeOptions(barangayOptions, barangay, "barangays")}</select></label>
-            <button id="clear-filters" class="button secondary" type="button"${province || municipality || barangay ? "" : " disabled"}>Clear filters</button>
+            <button id="clear-filters" class="button secondary" type="button"${hasClearableFilters ? "" : " disabled"}>Clear filters</button>
           </div>
           <div class="active-filter-summary" aria-live="polite"><span>Current scope</span><div>${selectedLocationHtml}</div></div>
           <p class="filter-note">Selections update matching rows, registration summaries, gender and age charts, the farmer list, agency counts, agricultural statistics, monthly trends, crop counts, and crop-area totals.</p>
@@ -916,20 +1297,21 @@ function renderResults(
           <div class="detected-fields">${detectedColumns}</div>
         </section>
         <div class="stat-grid domain-kpis">
-          <article class="stat-card"><span title="Number of rows where farmer status is Yes; people are not deduplicated.">Farmers · Yes</span><strong>${numberFormat.format(domainSummary.farmersYes)}</strong><small>rows declaring Yes</small></article>
-          <article class="stat-card"><span title="Number of rows where fisherfolk status is Yes; people are not deduplicated.">Fisherfolk · Yes</span><strong>${numberFormat.format(domainSummary.fisherfolkYes)}</strong><small>rows declaring Yes</small></article>
-          <article class="stat-card"><span title="Number of rows where farmworker status is Yes; people are not deduplicated.">Farmworkers · Yes</span><strong>${numberFormat.format(domainSummary.farmworkersYes)}</strong><small>rows declaring Yes</small></article>
+          <article class="stat-card"><span title="Number of rows where farmer status is Yes; people are not deduplicated.">Farmers</span><strong>${numberFormat.format(domainSummary.farmersYes)}</strong><small>RSBSA Registered</small></article>
+          <article class="stat-card"><span title="Number of rows where fisherfolk status is Yes; people are not deduplicated.">Fisherfolk</span><strong>${numberFormat.format(domainSummary.fisherfolkYes)}</strong><small></small></article>
+          <article class="stat-card"><span title="Number of rows where farmworker status is Yes; people are not deduplicated.">Farmworkers</span><strong>${numberFormat.format(domainSummary.farmworkersYes)}</strong><small></small></article>
         </div>
         <section id="unique-registrations" class="bi-section registration-section">
-          <div class="bi-card-heading"><span>REGISTRATION REPORT</span><h3>Unique registered farmers</h3><p class="chart-description">One row per distinct RSBSA_NO; source crop-level records remain unchanged.</p></div>
+          <div class="bi-card-heading"><span>REGISTRATION REPORT</span><h3>f</h3><p class="chart-description">One row per distinct RSBSA_NO within ${escapeHtml(registrationScopeLabel)}; source crop-level records remain unchanged.</p></div>
           <div class="stat-grid registration-kpis">
-            <article class="stat-card"><span>Total Unique RSBSA Registrations</span><strong>${uniqueRegistrationCount}</strong><small>distinct non-empty RSBSA_NO values</small></article>
+            <article class="stat-card"><span>Total  RSBSA Registered</span><strong>${uniqueRegistrationCount}</strong><small>distinct non-empty RSBSA_NO values</small></article>
             <article class="stat-card"><span>Total Farmers with Valid Birth Dates</span><strong>${validBirthDateCount}</strong><small>unique registrations with valid DOB</small></article>
             <article class="stat-card"><span>Average Age of Farmers</span><strong>${uniqueAverageAge}</strong><small>calculated from valid DOBs, once per RSBSA_NO</small></article>
             <article class="stat-card"><span>Total Declared Crop Records</span><strong>${declaredCropRecordCount}</strong><small>source rows with a non-empty crop name</small></article>
           </div>
+          <p id="registration-action-status" class="status" role="status" aria-live="polite"></p>
           ${registrationListAvailable
-            ? `<p class="registration-help">Use the location filters above, search, or choose sex and crop to narrow the list. CSV export includes all matching registrations, not just the current page.</p>${registrationTableHtml}`
+            ? `<p class="registration-help">Your account is restricted to ${escapeHtml(registrationScopeLabel)}. Use search, or choose sex and crop to narrow the list. CSV export includes all matching registrations, not just the current page.</p>${registrationTableHtml}`
             : `<div class="empty-preview">${escapeHtml(registrationListMessage)}</div>`}
         </section>
         <div id="report-visuals" class="bi-chart-grid">
@@ -996,6 +1378,7 @@ function renderResults(
           registration.municipality,
           registration.barangay,
           registration.crops.join(" "),
+          
         ].join(" ").toLocaleLowerCase();
         return searchable.includes(query);
       });
@@ -1039,68 +1422,100 @@ function renderResults(
       registrationSearchValue = searchInput.value;
       registrationPage = 1;
       renderRegistrationTable();
+      window.clearTimeout(registrationSearchAuditTimer);
+      registrationSearchAuditTimer = window.setTimeout(
+        () => trackAuditEvent("registration_search_used"),
+        500,
+      );
     });
     sexFilter.addEventListener("change", () => {
       registrationSexValue = sexFilter.value;
       registrationPage = 1;
       renderRegistrationTable();
+      trackAuditEvent("registration_filter_changed");
     });
     cropFilter.addEventListener("change", () => {
       registrationCropValue = cropFilter.value;
       registrationPage = 1;
       renderRegistrationTable();
+      trackAuditEvent("registration_filter_changed");
     });
     target.querySelector<HTMLButtonElement>("#registration-previous")!.addEventListener("click", () => {
       registrationPage = Math.max(1, registrationPage - 1);
       renderRegistrationTable();
+      trackAuditEvent("registration_page_changed");
     });
     target.querySelector<HTMLButtonElement>("#registration-next")!.addEventListener("click", () => {
       registrationPage += 1;
       renderRegistrationTable();
+      trackAuditEvent("registration_page_changed");
     });
-    target.querySelector<HTMLButtonElement>("#export-registrations")!.addEventListener("click", () => {
-      downloadRegistrationCsv(getFilteredRegistrationRows());
+    target.querySelector<HTMLButtonElement>("#export-registrations")!.addEventListener("click", async () => {
+      const registrations = getFilteredRegistrationRows();
+      const actionStatus = target.querySelector<HTMLElement>("#registration-action-status")!;
+      actionStatus.textContent = "";
+      actionStatus.className = "status";
+      try {
+        await sendAuditEvent("registration_exported", registrations.length);
+        downloadRegistrationCsv(registrations);
+        actionStatus.textContent = "CSV exported and activity recorded.";
+      } catch (error) {
+        actionStatus.textContent = error instanceof Error ? error.message : "The CSV export could not be recorded.";
+        actionStatus.className = "status error";
+      }
+    });
+    target.querySelector(".registration-table-wrap")?.addEventListener("copy", () => {
+      if (window.getSelection()?.toString()) trackAuditEvent("registration_copied");
     });
     renderRegistrationTable();
   }
   target.querySelector<HTMLButtonElement>("#crop-count-previous")?.addEventListener("click", () => {
     cropCountPage = Math.max(1, cropCountPage - 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLButtonElement>("#crop-count-next")?.addEventListener("click", () => {
     cropCountPage = Math.min(cropCountPageCount, cropCountPage + 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLButtonElement>("#crop-area-previous")?.addEventListener("click", () => {
     cropAreaPage = Math.max(1, cropAreaPage - 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLButtonElement>("#crop-area-next")?.addEventListener("click", () => {
     cropAreaPage = Math.min(cropAreaPageCount, cropAreaPage + 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLButtonElement>("#agency-previous")?.addEventListener("click", () => {
     agencyPage = Math.max(1, agencyPage - 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLButtonElement>("#agency-next")?.addEventListener("click", () => {
     agencyPage = Math.min(agencyPageCount, agencyPage + 1);
+    trackAuditEvent("chart_page_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLSelectElement>("#trend-year-filter")?.addEventListener("change", (event) => {
     trendYearValue = (event.target as HTMLSelectElement).value;
+    trackAuditEvent("trend_year_filter_changed");
     renderResults(data, canUpload, target, isPublic, filters, false);
   });
   target.querySelector<HTMLSelectElement>("#province-filter")?.addEventListener("change", (event) => {
     cropCountPage = 1;
     cropAreaPage = 1;
     agencyPage = 1;
+    trackAuditEvent("location_filter_changed");
     renderResults(data, canUpload, target, isPublic, { province: (event.target as HTMLSelectElement).value }, false);
   });
   target.querySelector<HTMLSelectElement>("#municipality-filter")?.addEventListener("change", (event) => {
     cropCountPage = 1;
     cropAreaPage = 1;
     agencyPage = 1;
+    trackAuditEvent("location_filter_changed");
     renderResults(data, canUpload, target, isPublic, {
       province,
       municipality: (event.target as HTMLSelectElement).value,
@@ -1110,6 +1525,7 @@ function renderResults(
     cropCountPage = 1;
     cropAreaPage = 1;
     agencyPage = 1;
+    trackAuditEvent("location_filter_changed");
     renderResults(data, canUpload, target, isPublic, {
       province,
       municipality,
@@ -1120,6 +1536,7 @@ function renderResults(
     cropCountPage = 1;
     cropAreaPage = 1;
     agencyPage = 1;
+    trackAuditEvent("location_filter_changed");
     renderResults(data, canUpload, target, isPublic, {}, false);
   });
   if (scrollToReport) target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1159,6 +1576,7 @@ form.addEventListener("submit", async (event) => {
     agencyPage = 1;
     renderResults(body as Analysis, true);
     await loadShareLink();
+    await loadAuditLogs();
   } catch (error) {
     statusMessage.textContent = error instanceof Error ? error.message : "Something went wrong while analyzing this file.";
     statusMessage.className = "status error";

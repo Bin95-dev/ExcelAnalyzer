@@ -34,6 +34,54 @@ interface RegistrationAccumulator {
   registration: FarmerRegistration;
 }
 
+interface RegistrationRow {
+  rsbsaNo: string;
+  farmerName: string | null;
+  sex: string | null;
+  normalizedBirthDate: string | null;
+  validBirthDate: boolean;
+  age: number | null;
+  province: string | null;
+  municipality: string | null;
+  barangay: string | null;
+  cropName: string | null;
+}
+
+function addRegistration(
+  registrations: Map<string, RegistrationAccumulator>,
+  row: RegistrationRow,
+): void {
+  const accumulator = registrations.get(row.rsbsaNo);
+  if (!accumulator) {
+    const registration: FarmerRegistration = {
+      rsbsaNo: row.rsbsaNo,
+      farmerName: row.farmerName,
+      sex: row.sex,
+      dateOfBirth: row.normalizedBirthDate,
+      age: row.validBirthDate ? row.age : null,
+      province: row.province,
+      municipality: row.municipality,
+      barangay: row.barangay,
+      crops: row.cropName ? [row.cropName] : [],
+    };
+    registrations.set(row.rsbsaNo, { registration });
+    return;
+  }
+  const { registration } = accumulator;
+  registration.farmerName ??= row.farmerName;
+  registration.sex ??= row.sex;
+  registration.province ??= row.province;
+  registration.municipality ??= row.municipality;
+  registration.barangay ??= row.barangay;
+  if (row.validBirthDate && registration.age === null) {
+    registration.dateOfBirth = row.normalizedBirthDate;
+    registration.age = row.age;
+  } else if (!registration.dateOfBirth && row.normalizedBirthDate) {
+    registration.dateOfBirth = row.normalizedBirthDate;
+  }
+  if (row.cropName) registration.crops.push(row.cropName);
+}
+
 export interface GeographicSummary {
   records: number;
   farmersYes: number;
@@ -71,6 +119,8 @@ export interface DomainAnalytics {
   locations: GeographicLocation[];
   summaries: Record<string, GeographicSummary>;
   registrations: FarmerRegistration[];
+  locationPreviews?: Record<string, Array<Record<string, CellValue>>>;
+  registrationsByLocation?: Record<string, FarmerRegistration[]>;
 }
 
 export interface Analysis {
@@ -258,7 +308,9 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     groupCounts?: Map<string, number>;
   }>();
   const registrations = new Map<string, RegistrationAccumulator>();
+  const registrationsByLocation = new Map<string, Map<string, RegistrationAccumulator>>();
   const locations = new Map<string, Map<string, Set<string>>>();
+  const locationPreviews = new Map<string, Array<Record<string, CellValue>>>();
   const asOfDate = new Date();
 
   for (const row of rows) {
@@ -266,6 +318,14 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     const municipality = fields.municipality >= 0 ? textValue(row[fields.municipality]) : null;
     const barangay = fields.barangay >= 0 ? textValue(row[fields.barangay]) : null;
     const locationPaths = locationPathKeys(province, municipality, barangay);
+    const previewRow = Object.fromEntries(headers.map((header, index) => [header, row[index] ?? null]));
+    for (const locationPath of locationPaths) {
+      const locationPreview = locationPreviews.get(locationPath) ?? [];
+      if (locationPreview.length < PREVIEW_SIZE) {
+        locationPreview.push(previewRow);
+        locationPreviews.set(locationPath, locationPreview);
+      }
+    }
     if (province) {
       if (municipality) {
         const municipalities = locations.get(province) ?? new Map<string, Set<string>>();
@@ -300,6 +360,10 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
     const normalizedBirthDate = validBirthDate ? formatDate(parsedBirthDate) : rawBirthDate;
 
     for (const locationPath of locationPaths) {
+      registrationsByLocation.set(
+        locationPath,
+        registrationsByLocation.get(locationPath) ?? new Map<string, RegistrationAccumulator>(),
+      );
       const summary = summaries.get(locationPath) ?? emptyGeographicSummary();
       summary.records += 1;
       if (farmerYes) summary.farmersYes += 1;
@@ -350,49 +414,29 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
         }
       }
 
-      const accumulator = registrations.get(rsbsaNo);
-      if (!accumulator) {
-        const registration: FarmerRegistration = {
-          rsbsaNo,
-          farmerName,
-          sex,
-          dateOfBirth: normalizedBirthDate,
-          age: validBirthDate ? derivedAge : null,
-          province,
-          municipality,
-          barangay,
-          crops: [],
-        };
-        if (cropName) {
-          registration.crops.push(cropName);
-        }
-        registrations.set(rsbsaNo, { registration });
-      } else {
-        const { registration } = accumulator;
-        registration.farmerName ??= farmerName;
-        registration.sex ??= sex;
-        registration.province ??= province;
-        registration.municipality ??= municipality;
-        registration.barangay ??= barangay;
-        if (validBirthDate && registration.age === null) {
-          registration.dateOfBirth = normalizedBirthDate;
-          registration.age = derivedAge;
-        } else if (!registration.dateOfBirth && normalizedBirthDate) {
-          registration.dateOfBirth = normalizedBirthDate;
-        }
-        if (cropName) registration.crops.push(cropName);
+      const registrationRow: RegistrationRow = {
+        rsbsaNo,
+        farmerName,
+        sex,
+        normalizedBirthDate,
+        validBirthDate,
+        age: derivedAge,
+        province,
+        municipality,
+        barangay,
+        cropName,
+      };
+      addRegistration(registrations, registrationRow);
+      for (const locationPath of locationPaths) {
+        addRegistration(registrationsByLocation.get(locationPath)!, registrationRow);
       }
     }
   }
 
-  for (const { registration } of registrations.values()) {
-    for (const locationPath of locationPathKeys(
-      registration.province,
-      registration.municipality,
-      registration.barangay,
-    )) {
-      const summary = summaries.get(locationPath);
-      if (!summary) continue;
+  for (const [locationPath, scopedRegistrations] of registrationsByLocation) {
+    const summary = summaries.get(locationPath);
+    if (!summary) continue;
+    for (const { registration } of scopedRegistrations.values()) {
       summary.uniqueRsbsaRegistrations += 1;
       const gender = genderCategory(registration.sex);
       summary.genderCountBySex[gender] = (summary.genderCountBySex[gender] ?? 0) + 1;
@@ -432,6 +476,13 @@ function buildDomainAnalytics(rows: CellValue[][], headers: string[]): DomainAna
           })),
       })),
     summaries: Object.fromEntries(summaries),
+    locationPreviews: Object.fromEntries(locationPreviews),
+    registrationsByLocation: Object.fromEntries([...registrationsByLocation].map(([key, scoped]) => [
+      key,
+      [...scoped.values()]
+        .map(({ registration }) => registration)
+        .sort((a, b) => a.rsbsaNo.localeCompare(b.rsbsaNo)),
+    ])),
     registrations: [...registrations.values()]
       .map(({ registration }) => registration)
       .sort((a, b) => a.rsbsaNo.localeCompare(b.rsbsaNo)),

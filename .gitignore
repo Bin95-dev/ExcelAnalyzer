@@ -2,3 +2,6 @@ node_modules/
 dist/
 public/assets/client.js
 data/
+.env
+.env.*
+!.env.example

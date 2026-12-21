@@ -14,17 +14,17 @@
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Sheet Insight home"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></a>
+      <a class="brand" href="/" aria-label="Sheet Insight home"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Farmer<span>insight</span></a>
       <div class="account-actions">
-        <div id="privacy-label" class="privacy"><span class="privacy-dot"></span> Private analysis · Original files are not stored</div>
+        <div id="privacy-label" class="privacy"><span class="privacy-dot"></span>Turning Registered Farmer Data into Targeted Action</div>
         <span id="user-label" class="user-label hidden"></span>
         <button id="logout-button" class="button logout-button hidden" type="button">Log out</button>
       </div>
     </header>
     <section id="login-panel" class="login-panel" aria-label="Sign in">
       <div class="login-card">
-        <span class="eyebrow">WELCOME TO SHEET INSIGHT</span>
-        <h2>Sign in to your dashboard</h2>
+        <span class="eyebrow">WELCOME TO FARMER INSIGHT</span>
+        <h2>Sign in</h2>
         <form id="login-form">
           <label>Username<input id="login-username" name="username" type="text" autocomplete="username" required /></label>
           <label>Password<input id="login-password" name="password" type="password" autocomplete="current-password" required /></label>
@@ -37,8 +37,8 @@
       <section id="dashboard" class="dashboard hidden">
         <section class="hero">
         <div class="hero-copy">
-          <div class="eyebrow"><span class="sparkle">✳</span> YOUR DATA, MADE CLEAR</div>
-          <h1>Make sense of<br />your <span>spreadsheets.</span></h1>
+          <div class="eyebrow"><span class="sparkle">✳</span> YOUR SUBMITTED RSBSA DATA, MADE CLEAR</div>
+          <h1>Smarter planning from  <br /> every <span> RSBSA row. </span></h1>
           <p id="hero-description">Drop in an Excel or CSV file. Get a clear snapshot of what’s inside, in seconds.</p>
           <div id="format-list" class="format-list"><span><b>✓</b> Excel files</span><span><b>✓</b> CSV files</span><span><b>✓</b> No setup needed</span></div>
         </div>
@@ -62,15 +62,29 @@
             <div><span class="eyebrow">ADMINISTRATION</span><h2>User management</h2></div>
           </div>
           <form id="user-form" class="user-form">
-            <label>Username<input id="new-user-name" name="username" type="text" minlength="2" maxlength="50" required /></label>
-            <label>Password<input id="new-user-password" name="password" type="password" minlength="8" required /></label>
-            <label>Role<select id="new-user-role" name="role"><option value="user">User</option><option value="admin">Admin</option></select></label>
-            <button class="button primary" type="submit">Add user</button>
+            <div class="user-form-fields">
+              <label>First name<input id="user-first-name" name="firstName" type="text" maxlength="100" required /></label>
+              <label>Middle name (optional)<input id="user-middle-name" name="middleName" type="text" maxlength="100" /></label>
+              <label>Last name<input id="user-last-name" name="lastName" type="text" maxlength="100" required /></label>
+              <label>Username<input id="user-username" name="username" type="text" minlength="2" maxlength="50" required /></label>
+              <label>Password<input id="user-password" name="password" type="password" minlength="8" autocomplete="new-password" /></label>
+              <label>User level<select id="user-level" name="level" required></select></label>
+              <label>Region<select id="user-region" name="region" disabled></select></label>
+              <label>Province<select id="user-province" name="province"></select></label>
+              <label>Municipality<select id="user-municipality" name="municipality"></select></label>
+              <label>Barangays in scope<select id="user-barangay" multiple disabled aria-describedby="user-barangay-note"></select></label>
+              <label>Account status<select id="user-status" name="isActive"><option value="true">Active</option><option value="false">Inactive</option></select></label>
+            </div>
+            <p id="user-barangay-note" class="user-form-note">Municipal users are assigned to a municipality and include all its barangays.</p>
+            <div class="user-form-actions">
+              <button id="submit-user" class="button primary" type="submit">Add user</button>
+              <button id="cancel-user-edit" class="button secondary hidden" type="button">Cancel edit</button>
+            </div>
           </form>
-          <p id="user-status" class="status" role="status" aria-live="polite"></p>
-          <div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Created</th><th>Actions</th></tr></thead><tbody id="user-table-body"></tbody></table></div>
-          <section class="share-panel">
-            <div><span class="eyebrow">PUBLIC VIEW</span><h3>Share report</h3><p>Choose which fields, if any, are included in the public eight-row preview. Charts and aggregates remain available.</p></div>
+          <p id="user-management-status" class="status" role="status" aria-live="polite"></p>
+          <div class="table-wrap user-table-wrap"><table><thead><tr><th>Full Name</th><th>Username</th><th>User Level</th><th>Region</th><th>Province</th><th>Municipality</th><th>Barangay</th><th>Account Status</th><th>Actions</th></tr></thead><tbody id="user-table-body"></tbody></table></div>
+          <section id="share-panel" class="share-panel">
+            <div><span class="eyebrow">PUBLIC VIEW</span><h3>Share report</h3><p>Only fields you select and their first eight rows are visible publicly. Charts and aggregate data are never included. Anyone with the link can view selected fields, so share it carefully.</p></div>
             <div class="share-actions">
               <button id="create-share" class="button primary" type="button">Create public link</button>
               <button id="copy-share" class="button secondary hidden" type="button">Copy link</button>
@@ -78,24 +92,48 @@
             </div>
             <fieldset id="share-columns" class="share-columns" disabled>
               <legend>Public preview fields</legend>
-              <p class="share-columns-note">Selections apply when you create or regenerate the link. Leave all fields unchecked to share charts and totals only.</p>
+              <p class="share-columns-note">Selections apply when you create or regenerate the link. Leave all fields unchecked to share no spreadsheet data.</p>
               <div id="share-columns-options" class="share-columns-options"></div>
             </fieldset>
             <input id="share-url" class="share-url hidden" type="url" readonly aria-label="Public report link" />
             <p id="share-status" class="status" role="status" aria-live="polite"></p>
           </section>
+          <section id="audit-log-panel" class="audit-log-panel hidden">
+            <div class="audit-log-heading">
+              <div><span class="eyebrow">ADMIN ONLY</span><h3>Audit logs</h3><p>Report views, searches, filters, CSV exports, copy actions, sign-ins, user changes, uploads, and public-share changes. Search terms, copied contents, passwords, report contents, and IP addresses are not recorded.</p></div>
+            </div>
+            <div class="audit-log-toolbar">
+              <label>Search logs<input id="audit-log-search" type="search" maxlength="100" placeholder="User, action, or details" /></label>
+              <label>Rows per page<select id="audit-log-page-size"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
+              <button id="export-audit-logs" class="button secondary" type="button">Export filtered CSV</button>
+            </div>
+            <div class="table-wrap audit-log-table-wrap"><table><thead><tr><th>Date and time</th><th>User and location</th><th>Action</th><th>Target user</th><th>Details</th></tr></thead><tbody id="audit-log-table-body"></tbody></table></div>
+            <div class="audit-log-pagination">
+              <span id="audit-log-result-count" aria-live="polite"></span>
+              <div>
+                <button id="audit-log-first" class="button secondary" type="button" aria-label="First page">First</button>
+                <button id="audit-log-previous" class="button secondary" type="button" aria-label="Previous page">Previous</button>
+                <span id="audit-log-page-label" aria-live="polite"></span>
+                <button id="audit-log-next" class="button secondary" type="button" aria-label="Next page">Next</button>
+                <button id="audit-log-last" class="button secondary" type="button" aria-label="Last page">Last</button>
+              </div>
+            </div>
+            <p id="audit-log-status" class="status" role="status" aria-live="polite"></p>
+          </section>
         </section>
         <section id="results" class="results hidden" aria-live="polite"></section>
+       
       </section>
       <section class="how-it-works">
-        <div class="section-title"><div><span class="eyebrow">A BETTER FIRST LOOK</span><h2>From file to insight, simply.</h2></div><p>Skip the manual scanning. See the shape of your data at a glance.</p></div>
+        <div class="section-title"><div><span class="eyebrow">A BETTER FIRST LOOK</span><h2>From file to insight, simply.</h2></div><p>Skip the manual checking. Explore your RSBSA farmer registrations and understand your agricultural community at a glance.</p></div>
         <div class="steps">
-          <article class="step"><span class="step-number">01</span><div class="step-icon">↥</div><h3>Bring your file</h3><p>Upload an Excel workbook or a CSV. Your data stays yours.</p></article>
-          <article class="step"><span class="step-number">02</span><div class="step-icon">⌕</div><h3>We take a look</h3><p>Columns, data types, missing values and patterns are identified automatically.</p></article>
-          <article class="step"><span class="step-number">03</span><div class="step-icon">↗</div><h3>See the whole picture</h3><p>Explore a quick preview, key statistics and the most common values.</p></article>
+          <article class="step"><span class="step-number">01</span><div class="step-icon">↥</div><h3>From RSBSA records to insights, simply.</h3><p>Skip the manual checking. Get a clearer picture of your registered farmers and their agricultural profiles at a glance.</p></article>
+          <article class="step"><span class="step-number">02</span><div class="step-icon">⌕</div><h3>Upload your RSBSA records</h3><p>Import your Excel or CSV file containing registered farmers and their agricultural information.</p></article>
+          <article class="step"><span class="step-number">03</span><div class="step-icon">↗</div><h3>Let your data speak</h3><p>Automatically organize farmer profiles, personal information, demographic details, farm locations, and agricultural sector classifications.</p></article>
         </div>
       </section>
-      <footer><span class="brand small-brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>sheet<span>insight</span></span><span>Clear data. Clear mind.</span></footer>
+      
+      <footer><span class="brand small-brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>Farmer<span>insight</span></span><span>Clear data. Clear mind.</span></footer>
     </main>
     <main id="public-main" class="public-main hidden">
       <div class="public-report-heading"><span class="eyebrow">PUBLIC REPORT</span><p>Read-only dashboard · Shared by link</p></div>
